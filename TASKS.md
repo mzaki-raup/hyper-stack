@@ -158,42 +158,1120 @@ Change Request : CR-0125
 
 ---
 
-## v0.30.0 — Planned
+## v0.41.0 — Done 2026-12-31
+
+> **Shipped in:** app v0.202.1, 2026-12-31 (BUG-0224 and BUG-0221)
+
+> Filed 2026-12-31: the two items still Pending, moved here from v0.31.1 so that batch is not left open by them.
+
+### BUG-0224 · Database: only the query tab in front keeps its unsaved text over a restart
+
+- **State:** Completed · **Spec:** docs/tools/database.md
+- **Branch:** batch/v0.41.0
+- **Source:** found while checking FEAT-0240 in the app, 2026-12-29
+- **Scope:** Medium. The query tabs come back after a restart, but `save_state` writes only the front one's text, so the others are empty and nothing asked before it was lost.
+- [x] Spec first: which text is kept, and up to what size
+- [x] Test: three unsaved query tabs come back with their text
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — three query tabs over a restart
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `State::texts` holds, per query tab, the text its file would not give back; `save_state` fills it and the tab list. The fix was written before the test was first run, so the test was not seen failing; it reads a key the old code never wrote. **App (debug build, scratch folder, 2026-12-31):** three Untitled tabs on a connection that could not connect, a line typed in each, the second in front; after closing and starting the app all three were back with their lines and the second in front. Not checked in the app or by a test: a saved query with unsaved changes coming back marked as changed, and a tab over 1 MiB (the test covers the limit). No GOTCHAS entry: no new trap. **Security:** the layout already held the front tab's SQL as typed; it now holds every tab's, in the same workspace file, and nothing from the vault. **Speed:** the texts are copied when the layout is saved, not per frame, 1 MiB a tab at most.
+
+### BUG-0221 · Git: a repository's own filter commands run without a question
+
+- **State:** Completed · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
+- **Branch:** batch/v0.41.0
+- **Source:** split from BUG-0202, 2026-12-29
+- **Scope:** Medium. `filter.<name>.clean` and `.smudge` set in the `.git/config` of a repository received as a zip or from a share are run by git when it compares, stages or checks out a file. They cannot be turned off for everyone: git-crypt and LFS are such filters, and without them an encrypted file would be committed in plain text.
+- [x] Spec first: a trust question for a repository whose own config names a command, and what works before the answer
+- [x] Test: an untrusted repository's filter does not run; a trusted one's does
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: such a repository in the Git and Editor activities
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `hs_git::trust` reads the filter commands of the local and worktree config with `git config --show-scope`, which runs nothing; every git the app starts in an untrusted repository gets them turned off by name, and the verbs that write through a filter return `GitError::Untrusted`. The answer is kept in `settings.toml` (`git.trusted_repos`) with the commands it was given for. **App (debug build, scratch folder, 2026-12-31):** a scratch repository with a clean filter that leaves a file behind when it runs: the Git activity showed the bar, the changes were listed and the filter had not run; Stage All was refused with the reason and the filter had still not run; Review Commands listed both keys with their commands; after Trust Repository the bar went, Stage All ran the filter and the index held its output. A command changed afterwards brought the bar back, in the Git activity and in the Editor's Commit column, where the dialog showed the new command and Trust Repository cleared it. Not checked in the app: a narrow window, a linked worktree, a real git-crypt or LFS repository. **Security:** filters only - hooks, `core.sshCommand`, `credential.helper`, `gpg.program` and merge drivers of a received repository still run on the user's own commit, push and merge, filed as BUG-0232; a file the config includes that changes on its own is seen at the next start; a git the user runs in a terminal is theirs. The commands are shown as text, never run to be shown. **Speed:** one `git config` per repository per change of its config file (time and size), otherwise a file stamp and a map lookup before each git; nothing per frame but the bar while it shows.
+
+### BUG-0232 · Git: a received repository's hooks and other config commands run on the user's own verbs
+
+- **State:** Completed · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
+- **Branch:** fix/bug-0232
+- **Source:** found while fixing BUG-0221, 2026-12-31
+- **Scope:** Medium. BUG-0221 covers `filter.*` only. A repository received as a zip or from a share can also carry `.git/hooks/*`, `core.hooksPath`, `core.sshCommand`, `credential.helper`, `gpg.program`, `merge.<driver>.driver` and `diff.external` in its own config; git runs them when the user commits, pushes, fetches, signs or merges from the app. Decided by the owner, 2026-12-31: "Cover them all - One trust question for filters, hooks, ssh, credential, signing and merge commands".
+- [x] Spec first: which of these the trust question covers, and what runs before the answer
+- [x] Test: an untrusted repository's hook does not run on a commit; a trusted one's does
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: such a repository in the Git and Editor activities
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `hs_git::trust` now reads every command-naming key of the local and worktree config and the scripts in the hooks folder, and in a repository that waits runs only a list of read verbs, with filters and hooks off; BUG-0221's list of refused verbs became this list of allowed ones. The verb is found past `-c` and other options before it, which the first version did not do. **App (debug build, scratch folder, 2026-12-31):** the scratch repository of BUG-0221, already trusted for its filters, given a `pre-commit` hook and a `core.sshCommand`: the Git activity showed the bar again with its changes listed; Fetch was refused with the reason; Review Commands listed the ssh command, both filters and the hook by name and size; after Trust Repository a commit went through and the hook had run, not before. The Editor's Commit column draws the same bar from the same code and was seen for BUG-0221, not again here. Not checked: a narrow window, a linked worktree, `core.hooksPath` in the app (the default hooks folder was used), a repository with Git LFS or husky hooks. **Security:** before the answer nothing the repository names is run by the app: filters and hooks are turned off for every git, `log.showSignature` is off, `diff` runs only with `--no-ext-diff`, and whatever is not a read is refused, so the ssh command, helpers, signing programs and drivers are never reached. A hook's mark is a plain hash of its first 1 MiB, enough to tell a changed script; a git the user runs in a terminal is theirs. **Speed:** per git, one stat of the config file and one listing of the hooks folder with a stat per hook that is not a sample; `git config` and the hooks' text are read only when those change.
+
+---
+
+## v0.40.0 — In-Progress
+
+> **Shipped in:** app v0.202.0, 2026-12-31
+
+> Filed 2026-12-31 from the work on v0.39.0.
+
+### FEAT-0264 · Shell: import connections from DBeaver
+
+- **State:** Completed · **Spec:** docs/05-data-model-and-storage.md
+- **Source:** the owner, 2026-12-31, choosing "Add SSH config import" for FEAT-0261, with a DBeaver import filed for later
+- **Scope:** database connections from a DBeaver `data-sources.json` the user picks, offered in the first-run guide; no password is read from DBeaver's credentials file.
+- [x] Spec first
+- [x] Engine, host, port, database and user per connection; what cannot be mapped is counted and left out
+- [x] Test: a file of several engines; a connection already saved is left alone
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a made-up `data-sources.json`
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `tool_db::dbeaver` parses the file; the shell (which may use a tool crate) picks it, reads it on the pool and saves the profiles, as for the SSH import. **App (debug build, empty scratch folder):** the guide's Import From DBeaver card opened the file dialog; a made-up file of six connections (PostgreSQL, MariaDB, SQLite, SQL Server, ClickHouse, MongoDB) gave the confirmation "Connections to save as database connections: 5 … not imported: 1"; Import saved five files, read back (engine, host, port 5433, database, user, folder `Dev`, an empty password) and listed in Database with their engines' marks; the same file again said every connection is already saved, and a JSON file with no connections said it is not a DBeaver file. The guide was looked at with its seven cards at the default size. Not checked in the app: a narrow window, and a real DBeaver's own file: DBeaver is not installed here, so the sample was written by hand in the shape DBeaver is known to write, and a connection DBeaver saved with only a URL and no host is counted as not imported. **Security:** the file is read only when picked, off the UI thread, 4 MiB and 2000 connections at most; only name, folder, provider, driver, host, port, database, url (to tell the engine) and user are read; a `password` in the file is ignored (a test has one) and DBeaver's credentials file is never opened; values go into a TOML profile through `DbFields::write_into`, never into a path or a command, and the file name is the name's slug as for every connection. **Speed:** one parse on the pool; nothing in a draw function but one more card. DBeaver's folders are saved in the profile; the Database sidebar does not group by folder today, which is not new.
+
+### BUG-0231 · API Client: a deleted request leaves its secrets in the vault
+
+- **State:** In-Progress · **Spec:** docs/tools/api-client.md, docs/06-security.md
+- **Source:** the security read of FEAT-0262, 2026-12-31
+- **Scope:** deleting a request, a folder or a collection removes its file and leaves the vault entries its auth saved. Nothing is shown and nothing leaks, but the vault keeps secrets nothing names. To confirm with a test first.
+- [x] Test: a request with a saved token is deleted; the vault no longer holds it once the Undo is gone
+- [x] The secrets no other request uses are deleted with the item, after the Undo window
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a request with bearer auth
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** confirmed by reading first: nothing in the API Client deleted a vault entry but the cookie jar. `tool_api::undo` now keeps, with each held item, the collections folder and the vault it came from; when the Undo time is over its `secret:` references are deleted unless a collection on disk or another held item names them; a timer started by the delete does it on the blocking pool. **Tests:** a unit test (own secret gone, a copy's shared secret kept, kept while Undo is offered, a locked vault left alone and done after unlock, the folder searched for the values), and a UI test that deletes a collection from its real menu and confirmation, leaves the Undo and sees the token leave the vault after the real 15 s. **App box not ticked:** the delete is only in a right-click menu, which the window helper on this machine cannot open (GOTCHAS, Headless and GUI Testing); the UI test above runs the same tool, menu, confirmation, timer and vault code instead. **Security:** only references are held, never values; nothing is deleted that anything else names, in any collection of the workspace; a locked vault is not written and the work is kept for later; a failed delete is logged without the value. **Speed:** the collections are read and the vault written on the blocking pool, once per delete, 16 s later. **Left as it was:** leaving the app inside the Undo time, or with the vault locked, leaves the entries; clearing or changing an Auth field leaves its old entry. Both are in the spec.
+
+---
+
+## v0.39.0 — Done 2026-12-31
+
+> **Shipped in:** app v0.201.0, 2026-12-31
+
+> Shell comfort. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0260 · Shell: row density
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md, .claude/rules/ui.md
+- **Branch:** batch/v0.39.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** Comfortable or Compact rows in tables, lists and trees.
+- [x] Spec first
+- [x] One value in `hs_ui` in place of the row-height constants
+- [x] Test: both densities in the shared table; cells stay centred
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the main screens in both at the smallest window
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `hs_ui::density` holds the one value; `table::row_height()`, `table::header_height()`, `tree::row()` and `form::list_row_height()` read it in place of the constants, and every caller was renamed. Settings → Appearance → Row Density, and Toggle Row Density (Ctrl+Alt+Q). App: at the smallest window (1720 x 860), a Database result, the SSH hosts list and Settings → Connections in both; cells stay on the row's middle line. Security: nothing but a row height. Speed: one atomic read per row height; no layout is cached on it that the toggle does not repaint.
+
+### FEAT-0261 · Shell: a first-run guide
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.39.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** one page that offers the importers there are: SSH hosts, database connections, API collections, settings.
+- [x] Spec first
+- [x] Shown for an empty workspace, and from the palette; it reads nothing before it is asked to
+- [x] Test: an importer that finds nothing; not shown twice
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — an empty data folder
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** The owner chose, 2026-12-31, "Add SSH config import": the guide offers what there is (settings, a database by URL, API collections, an environment, AWS profiles) and a new import of the hosts of an OpenSSH config file the user picks. A DBeaver import is filed as FEAT-0264. App: an empty data folder shows Bring Your Work In; a made-up config of four hosts and a `Host *` saved four connections (one read back: host, user, port 2222, key path, no password), an empty file said so; with connections saved the guide is not shown at the next start; Hide This Guide; Show the First-Run Guide from the palette. Not opened in the app: the Settings, API, Environment and AWS cards, which start importers that were there before. Security: the file is one the user picks, read off the UI thread, 1 MiB and 2000 hosts at most; `Include` is not followed and `Match` blocks are passed over; names are slugged before they name a file; no password, passphrase or key is read, only the key's path. Speed: Home reads no file to draw the guide; the saves of an import are on the UI thread, one small file a host.
+
+### FEAT-0262 · Shell: undo a delete
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.39.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a toast with Undo after a saved item is deleted, in place of nothing to go back to.
+- [x] Spec first
+- [x] A toast that takes one action; the item held until the toast is gone
+- [x] What becomes of its secret meanwhile
+- [x] Test: undo puts the item back in its place; a secret whose item stayed deleted is gone from the vault
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a note, a request and a connection
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** A connection's file is removed and its secrets stay in the vault until the toast is gone (8 s), the workspace is switched or the app closes; then the secrets no profile still uses are deleted. If that cannot be done (the vault locked meanwhile), the connection is put back and a warning says so, so no secret is left behind without its profile. Notes and API items are held in memory by the tool (15 s), and put back to their row, pin and folder. Undo Last Delete (Ctrl+Alt+Z). App: a connection deleted in Settings → Connections and put back from the toast, its file gone and back; one left to expire stayed gone. Not done by hand: a note and an API collection, whose Delete is in a right-click menu the click helper cannot open; `undo_tests` does both through the menu, the confirmation and the toast's command. A connection with a secret was checked by the test, which greps the data folder, not in the app. Security: a held item keeps secret references only, never a value; a toast's command is the app's own text. Speed: the held list is empty but for a few seconds; the frame returns at once when it is. Found while reading: deleting an API request never removed secrets its auth saved (BUG-0231).
+
+---
+
+## v0.38.0 — Done 2026-12-31
+
+> **Shipped in:** app v0.200.0, 2026-12-31
+
+> Developer tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0253 · Editor: Local History
+
+- **State:** Completed · **Spec:** docs/tools/editor.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** earlier versions of a file without Git, kept on save, compared and restored.
+- [x] Spec first
+- [x] Kept under the data folder with a cap by age and size; `.env` and key files left out
+- [x] Test: a restore is one undo step; the cap; a left-out file is not kept (grep)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a file changed, compared and restored
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Rust file changed, saved, compared with each kept version and restored; the file on disk changed only at the next save. Security: a version is a plain copy, so `.env` files, keys, credential files by name, a text with a private key and a text with a value of the vault are not kept (a test greps the folder); a password typed into another file is copied with it, which the spec says. Speed: reading, writing and comparing are off the UI thread; 5 MB a file, 30 days and 200 MB in all.
+
+### FEAT-0254 · Editor: run one test
+
+- **State:** Completed · **Spec:** docs/tools/editor.md §18
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** an icon beside a test, and a tree of what passed and failed.
+- [x] Spec first
+- [x] Which languages first: Java and Rust; found from the syntax tree
+- [x] The result read from the runner's report
+- [x] Test: tests found in both; a failure leads to its line
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a Maven and a Cargo project
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Cargo project (from the gutter, 2 passed and 1 failed, then mended) and a Maven project with JUnit 6 (one test, then its class). Found there and fixed: the panel opened as low as its empty state. Gradle is covered by unit tests only. Security: the command is an argument list, never a shell line; a name comes from the syntax tree; the process ends with its whole tree on Stop. Speed: tests are found again only when the text changed; the run is a job, its output capped at 20,000 lines, and the reports are read off the UI thread.
+
+### FEAT-0255 · Git: bisect
+
+- **State:** Completed · **Spec:** docs/tools/git-activity.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a guided search for the commit that broke something: good, bad, skip, and the answer.
+- [x] Spec first
+- [x] Start, mark and stop; a dirty tree is refused; closing the app leaves a bisect that is picked up again
+- [x] Test: found in a made-up repository; stop goes back to the branch
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the same in the app
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: twelve commits, the bad one found in three tries, with the app closed and opened again in the middle; Stop went back to `main`; a changed file refused the start with its reason. Security: a commit's name is given to Git after a check that it is one, never as an option; nothing is stored. Speed: the state is read from Git's files with each refresh, off the UI thread, and not at all while no search is under way.
+
+### FEAT-0256 · Tracker: start work on an issue
+
+- **State:** Completed · **Spec:** docs/tools/tracker.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** from an issue: a branch named after it, its status moved, its project opened.
+- [x] Spec first
+- [x] The status moved by the transition the tab already has (`tracker.transition`)
+- [x] The branch through `Services`, not by a tool depending on Git
+- [x] Test: the branch name; a refused transition; read-only
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Redmine or Forgejo issues on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Forgejo issue on the bench: the branch made, the issue closed, the project opened, and the issue opened again after. Security: read-only and protected are asked again when the status is sent, after the branch; the branch's name is checked by Git and cannot be an option; the branch is in the audit log. Speed: Git and the server are asked off the UI thread, one step at a time.
+
+### FEAT-0257 · Browser: send a captured request to the API client
+
+- **State:** Completed · **Spec:** docs/tools/browser.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a request a page made, opened as an API request. Inspect shows the page's elements only, so capturing comes first.
+- [x] Spec first
+- [x] Whether the web view gives the requests on each platform, before anything else
+- [x] What is kept, and that it is not written to disk
+- [x] Test: a request with a body and headers becomes the same API request
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a page on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a page that sends a GET and a POST with a token and a JSON body to httpbin on the bench; the POST opened in the API client and answered 200. Security: neither the token nor the body was in the data folder after (grep, the web view's cache included); a header that names a secret is masked, and in the API client it is the request's Auth; no debugging port is opened. Speed: nothing is reported while the panel is closed or the page not in front; 500 requests and 32 MB at most. Windows only, as the page area is.
+
+### FEAT-0258 · Devtools: chains
+
+- **State:** Completed · **Spec:** docs/tools/devtools.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** the output of one tool into the next, saved under a name.
+- [x] Spec first
+- [x] Which tools take and give text; a step that fails names itself
+- [x] Test: Base64 to gzip to JSON; a saved chain
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the same in the app
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: Base64 to gzip to JSON, a second step of the wrong kind naming itself, and the chain saved and there after a restart, without its input. Security: `chains.toml` holds a name and the steps; the input is in no tab state; a gzip that unpacks without end stops at 64 MB. Speed: run on a worker thread, one run at a time, again only when the input or a step changed.
+
+### FEAT-0259 · Graphics: a diagram from Compose or a namespace
+
+- **State:** Completed · **Spec:** docs/tools/graphics.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** an architecture diagram of a Compose file, or of a Kubernetes namespace, to edit after.
+- [x] Spec first
+- [x] Compose services, ports, networks and depends_on; workloads, services and ingresses
+- [x] Passed as an `OpenRequest`: no tool depends on another
+- [x] Test: a Compose file with networks; a value from its environment is never drawn
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the bench's own Compose file
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: the bench's own Compose file, all 54 services (found there and fixed: `compose config` leaves out what is behind a profile, and many boxes stood five to a row), a namespace of a local k3s, and an empty one, which says so. Security: only names, images, ports and links are read into the diagram; a test puts a value in `environment` and looks for it in the document; what `compose config` prints is dropped after. Speed: asked for off the UI thread; 4 MB of YAML and 200 boxes at most, what is left out is said.
+
+### BUG-0230 · Containers: a value from a container's label is run by the shell in WSL
+
+- **State:** Completed · **Spec:** docs/tools/containers.md §2
+- **Branch:** batch/v0.38.0
+- **Source:** the app check of FEAT-0259, 2026-12-31; the owner: "Yes, change them", for the three tests that named the old form
+- **Scope:** `wsl.exe -- docker …` gives the line to the distribution's shell. A `$(…)` in a Compose file's path, which comes from a label an image can set, ran as a command on Up, Pull or Config, and a `*` became file names.
+- [x] Spec first
+- [x] The engine is started with `--exec`, which no shell reads; found the same way
+- [x] Test: a `$(…)` and a `*` reach the engine as they are, on a real distribution; fails before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — an engine in WSL
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+- **Notes:** App: Docker in WSL: its lists, a Compose project and its diagram. SSH was not affected: its values are quoted. An engine that only a shell profile puts on the `PATH` is no longer found. README: nothing to change, the feature is as it was described. Speed: one process less for each call.
+
+## v0.37.0 — Done 2026-12-30
+
+> Operations tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+> **Shipped in:** app v0.199.0, 2026-12-30
+
+### FEAT-0248 · Terminal: commands, their output and their time
+
+- **State:** Completed · **Spec:** docs/tools/terminal.md (OSC 133)
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** jump between commands, copy the output of one, and see how long it took and its exit code.
+- [x] Spec first
+- [x] Shell integration for PowerShell, bash and zsh, off where a prompt cannot take it
+- [x] Joins Notify When Done (FEAT-0231)
+- [x] Test: the marks parsed; a shell without them works as before
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the three shells here
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: PowerShell 7 and bash in WSL, both with the owner's Oh My Posh prompt, and Command Prompt, which stays as it was; Windows PowerShell and Git Bash by the same test on the real shells (`tests/marks.rs`). Windows PowerShell sends no marks where Windows' `Restricted` script policy keeps its line editor from loading, as CI's account does; it works as before, and a test has that case. zsh 5.9: the file the app writes, run by the zsh in WSL through our own session (`HS_WSL=1`), with files in the home folder, with a `.zshenv` that moves `ZDOTDIR` and with a `ZDOTDIR` already set; it found that under `ksh_arrays` the user's own prompt hooks were dropped, fixed. In the app zsh starts only on Linux and macOS, which are not built here. The setting turned off and on again in the app: shells opened after it follow it. Security: a mark can be forged by anything that prints, so none is acted on; the notification has the program's name and no argument; nothing is stored; no file of the user's is written and the script's variables do not reach what the shell starts. Speed: one pass over the bytes on the reader's thread; at most 1,000 commands kept, and only those in sight are drawn.
+
+### FEAT-0249 · SSH: one command on many hosts
+
+- **State:** Completed · **Spec:** docs/tools/ssh-sftp.md
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a command run on chosen hosts, its results in a table with exit code and output, and the odd ones out marked.
+- [x] Spec first
+- [x] A Job per host, a few at a time, with cancel; protected hosts need the same confirmation as a write
+- [x] Test: grouping of equal outputs; a host that does not answer
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — three containers with SSH
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: three containers with OpenSSH, one in a protected environment, and one address with nothing there: the question names the environment, the odd one out is marked, a host with an unknown key is refused and says so. The first Stop left `sleep` running on the hosts; fixed in `hs_ssh::exec` (TERM before the close) and seen gone with `ps`. Security: every command counts as a write, and the guard is asked again as each host's command is sent; a secret in `{{name}}` is refused; the audit record and the job name the program only; nothing is kept. Speed: five hosts at once, 1 MB a host, 20,000 characters drawn, the comparison made once per answer.
+
+### FEAT-0250 · Logs: patterns
+
+- **State:** Completed · **Spec:** docs/tools/logs.md
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** similar errors as one row with a count, first and last seen, and new since a chosen time. Collapse Repeats folds only neighbours, and Compare Windows needs two windows.
+- [x] Spec first
+- [x] Built on `shape::key`; a click filters to the pattern
+- [x] Test: counts; first seen; a large file stays off the UI thread
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a real log with repeated errors
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a TeamCity build agent's own log, 12,604 lines in 274 patterns; the two largest warnings counted 1,531 and 93, as `grep` does, and a click left 1,531 records. New Since refused the form its own columns show and read a full time as UTC; both fixed. Security: a message is masked before it is shaped, because a pattern becomes a filter that is saved. Speed: 2,000 records at a time on a worker thread, 2,000 bytes a message, 5,000 patterns; the table's rows are made again only when a count or a setting changed; closing stops the reader.
+
+### FEAT-0251 · Containers: why did it restart
+
+- **State:** Completed · **Spec:** docs/tools/containers.md
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** one page with the last exit code and reason, the log of the run before, the events and the memory limit.
+- [x] Spec first
+- [x] The last state, limits and previous log read from Kubernetes and Docker
+- [x] Test: out of memory, a failing command and a failing probe
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the three on a local cluster
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: on k3s a pod that fills its memory, one whose command ends with 3 and one whose liveness probe fails; the first two on Docker as well, where a failing health check restarts nothing and is shown as a fact. Found there and fixed: the kubelet thins repeated events, so a probe's kill read as one from outside, and Docker's log ran on from the runs before. Security: read only, nothing stored; the container is named by its id, through the same call as every other verb; the log and the events are masked. Speed: read off the UI thread when asked, 200 lines and 256 KB of a log.
+
+### FEAT-0252 · Automation: compare a failed run with the last good one
+
+- **State:** Completed · **Spec:** docs/tools/automation.md
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** what differs: commits, parameters, time and the first line of the log that departs.
+- [x] Spec first
+- [x] The last good run found per driver; what a driver cannot give is said
+- [x] Test: the log compare without times and ids; no good run at all
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Jenkins and Forgejo on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+- **Notes:** App: Jenkins (a parameter differs, the log departs; a first run with no good one before it) and Forgejo (two commits between; it gives neither inputs nor logs, and that is said). Found there and fixed: an id glued to a name stopped the comparison at a job's first step, Forgejo lists commits the other way round from GitHub, and a job without source control was said to have the same code. GitHub, GitLab, TeamCity, AWX and Puppet were not run live: their readers follow the APIs' documents. Security: read only; a secret parameter shows only that it differs; log lines are masked; revisions and ids are encoded into the address. Speed: off the UI thread, each log up to Settings' limit, laid out once.
+
+## v0.36.1 — Done 2026-12-30
+
+> Found on a real RabbitMQ 4 while checking v0.36.0, 2026-12-30.
+> **Shipped in:** app v0.198.1, 2026-12-30
+
+### BUG-0228 · Queue: peeking a quorum queue can lose its messages
+
+- **State:** Completed · **Spec:** docs/tools/queue.md
+- **Branch:** batch/v0.36.1
+- **Source:** the RabbitMQ 4 check of FEAT-0245, 2026-12-30
+- **Scope:** High. Peek reads with `ackmode = reject_requeue_true`, which a quorum queue counts as a failed delivery. RabbitMQ 4 limits those to 20 by default, so the 21st read removes the message: dropped, or dead-lettered where the queue has a dead-letter exchange. Seen on RabbitMQ 4.4.0: one message was gone after 21 reads. Send Back's own reads count too. With `ack_requeue_true` the message was still there, in order, after 30 reads.
+- [x] Spec first
+- [x] Peek and Send Back read without counting as a failed delivery; before RabbitMQ 4.3, where every read counts, a quorum queue with a limit is refused with the reason
+- [x] Test: a quorum queue's message is still there after more reads than its limit; fails before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a quorum queue on RabbitMQ 4, peeked past its limit
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** RabbitMQ 3.13.7 and 4.4.0, a quorum queue with a limit of 3: on 4 five peeks left all ten messages; on 3 the pane says why it is not read. 4.0 to 4.2 were not run: RabbitMQ's documentation says a nack counts there. Security: no change; the driver decides from the broker's own answer. Speed: one more request for each peek, and only before 4.3.
+
+### BUG-0229 · Queue: Send Back refuses a quorum queue on RabbitMQ 4
+
+- **State:** Completed · **Spec:** docs/tools/queue.md
+- **Branch:** batch/v0.36.1
+- **Depends on:** BUG-0228
+- **Source:** the RabbitMQ 4 check of FEAT-0245, 2026-12-30
+- **Scope:** Send Back reads the head twice and refuses if the two differ. RabbitMQ 4 adds `x-acquired-count` to a quorum queue's message on each read, and only `x-delivery-count` is left out of the comparison, so the same message looks like another. That was half of the cause: a quorum queue also puts what was read at its end, once several messages were read together, as the dialog does. Nothing is lost: it stops before sending.
+- [x] Spec first
+- [x] Both counters are left out of the comparison and of the copy; a quorum queue is read whole, which keeps its order
+- [x] Test: a queue that counts its reads and moves what was read is sent back in order; fails before the fix; the live test no longer accepts a refusal
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Send Back from a quorum queue on RabbitMQ 4
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** RabbitMQ 4.4.0 in the app: ten dead letters of two origins back in their queues, in order. RabbitMQ 3.13.7 by the live test. Security: the read-only guard, the typed confirmation and the audit log are as they were. Speed: a quorum queue is held in memory, 1,000 messages and 64 MB at most, else refused; the size comes from the broker's statistics, which lag a few seconds.
+
+---
+
+## v0.36.0 — Done 2026-12-30
+
+> Data tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+>
+> **Shipped in:** app v0.198.0, 2026-12-30
+
+### FEAT-0243 · Database: pin a result and compare the next run
+
+- **State:** Completed · **Spec:** docs/tools/database.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a pinned result kept beside later runs, with rows added, removed and changed.
+- [x] Spec first
+- [x] Pin on a result; the compare by the key columns, chosen where none is known
+- [x] Reuses the row compare of `compare.rs`
+- [x] Test: with and without a key; a changed column list
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a query before and after an update
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a query on SQLite pinned, the row changed from outside, run again and compared. Security: the compare runs no SQL; the pinned rows are held in memory only and are not in the saved tab. Speed: compared once per run, not per frame.
+
+### FEAT-0244 · S3: storage map
+
+- **State:** Completed · **Spec:** docs/tools/s3.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** which folders use the space: a size per prefix and a map of areas.
+- [x] Spec first
+- [x] A walk as a Job with progress, cancel and a cap that says so
+- [x] Test: sizes per prefix; a cancelled walk; the cap
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a bucket of nested folders on MinIO
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: run against a stand-in S3 server of 7,197 objects made for it - progress, the map, a folder opened, Open in Browser, and Cancel, after which no request came. Then on a real MinIO (2025-07-23, a temporary container on the bench host, 2026-12-30): 2,256 objects over three pages, a folder name with a space and an empty object; every size and count as made. Security: it only lists; a server that names a folder twice or one outside the prefix is not followed. Speed: a Job, stopped at 500,000 objects and 100,000 folders and saying so; the rows are made once per folder opened.
+
+### FEAT-0245 · Queue: send dead letters back
+
+- **State:** Completed · **Spec:** docs/tools/queue.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** messages of a dead-letter queue sent back to where they came from, with a preview.
+- [x] Spec first
+- [x] Which brokers can say where a message came from, and what is done where they cannot
+- [x] Behind the read-only guard and a typed confirmation; in the audit log
+- [x] Test: a message is never lost when the publish fails; refused on a protected environment
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — RabbitMQ on the bench, with a failure half-way
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: RabbitMQ 3 (`rabbitmq:3-management`), 13 dead letters of three origins, the third one's queue deleted: 10 went back, the run stopped with the reason, 3 stayed. Then the live test on the bench's RabbitMQ 4.4.0 (2026-12-30): classic queues are sent back in order; a quorum dead-letter queue was refused with nothing sent, fixed by BUG-0229. Any other queue whose head moves when read is refused. Security: refused on a read-only connection by the button, at the confirm and in the driver; the audit log has the queue, the count and the reason, never a message. Speed: one message at a time in the session's task, at most 1,000 in one go and 16 MB each.
+
+### FEAT-0246 · Identity: why does this user have this role
+
+- **State:** Completed · **Spec:** docs/tools/idm.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** the path that gives a user a role: directly, through a group or through a composite. Effective roles are shown today without the path.
+- [x] Spec first
+- [x] The path worked out from groups and composites, read-only
+- [x] Test: several paths; nested groups; a composite in a composite
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Keycloak on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: run against a stand-in Keycloak made for it - a role reached three ways, through a group, the group above it and a composite, in a realm whose composites hold each other in a circle. Then on the bench's Keycloak 26.8.2 (realm `hs-demo`, 2026-12-30), only read: a client role held through a group and through a composite, and one from the group above the user's. Security: only reads, and what the account may not read is said to be missing. Speed: read in a Job with cancel, at most 500 requests; the ways are worked out once per role asked.
+
+### FEAT-0247 · ETL: which pipelines read or write a table
+
+- **State:** Completed · **Spec:** docs/tools/etl.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** lineage by table across a project.
+- [x] Spec first
+- [x] Table names read from each transform's fields, and what cannot be read said so
+- [x] Test: input, output and SQL transforms; variables in a name
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the bench's Hop project
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a made-up Hop project of five pipelines and a workflow, and Apache Hop's own samples from the crate's fixtures, which use no database and show the empty page; the bench has no Hop project. Only the made-up project has tables, so no real project's have been read. Security: a secret variable is never put into a name, and an encoded password reads as empty. Speed: read in the Job that already reads each file for the search, once per Refresh; the rows are kept, not made per frame.
+
+### BUG-0227 · Database: the data compare mistakes rows and writes NULL as an empty text
+
+- **State:** Completed · **Spec:** docs/tools/database.md
+- **Branch:** batch/v0.36.0
+- **Source:** read while building FEAT-0243 on the same code, 2026-12-30
+- **Scope:** High. Compare Table Data walks both sides in the text order of their keys, and the server sends a number key in the order of its value. Where one side lacks a row, rows both sides have can be reported as new and as missing, and Generate Row Changes writes an INSERT for them. NULL and an empty text read as the same, and a NULL is written as `''`. The script is only shown, never run by the app.
+- [x] Each side is put in key order before the walk; NULL is its own value, written as `NULL`
+- [x] Test: number keys with a row missing on one side; NULL against an empty text, and in the script; both fail before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — two SQLite files compared over the row 9 to 10
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** A script made by Generate Row Changes before this fix may hold inserts for rows that exist, and an empty text where the source had NULL. Security: no change; the script is still only shown. Speed: one sort per side.
+
+---
+
+## v0.35.0 — In-Progress
+
+> Quick wins. Small and separate items. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0236 · NoSQL: compare two documents
+
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** two documents side by side with their differences, from the results list.
+- [x] Spec first
+- [x] Pick two rows, or a document and one pasted; fields compared by path, not by line order
+- [x] Test: added, removed and changed paths; key order is no difference
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — two documents of a MongoDB and a CouchDB database
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Compare beside the open document's Save, or `nosql.compare`: with a document of the results or a pasted one. The comparison is `hs_core::fielddiff`, the table `hs_ui::diffview`, shared with the API Client and Email. App: MongoDB 7 on a scratch server, two orders (a line put at the front of a list is one difference; a swapped key order none) and pasted JSON. Not done: the same on CouchDB, whose image is not on this machine. Security: nothing is read from or written to the server, nothing kept. Speed: the comparison runs off the UI thread, at most 5,000 rows, a text over 4 MiB is only said to differ.
+
+### FEAT-0237 · Redis: watch a key
+
+- **State:** Completed · **Spec:** docs/tools/redis.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** the open key's value and TTL read again on a set beat, with what changed highlighted. Today the TTL is read once and counted down.
+- [x] Spec first
+- [x] Watch toggle with its beat; it stops when the tab is not in front
+- [x] Test: changes found per type; no read while off or in the background
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a string, a hash and a list changed from another client
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: Redis 7 on a scratch server; a hash (one field changed, one added, one removed, a TTL set), a string and a list changed by redis-cli. The server's own command counts went up every 2 s with the tab in front and stayed the same for 6 s with Home in front. Security: reads only, nothing kept on disk. Speed: one read out at a time, the first page only.
+
+### FEAT-0238 · API: compare a response
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §5
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a response beside the one before it, or beside a saved example. The spec has promised it since the start (§5, "Not yet").
+- [x] Spec first
+- [x] The previous response kept in memory per request; the diff by field for JSON, by line otherwise
+- [x] Test: JSON and text; a header difference; a masked secret stays masked
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a request sent twice, and against a saved example
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** The masked test: `a_response_is_compared_with_the_last_and_with_an_example`. App: a request sent twice (7 differences) and against a saved example (4; its masked token is none). Security: the previous response is kept in memory only; what is shown goes through the redactor. Speed: as FEAT-0236.
+
+### FEAT-0239 · API: copy a request as code
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** Java, JavaScript, Python and Go beside today's cURL.
+- [x] Spec first
+- [x] One generator per language over the same prepared request as `as_curl`
+- [x] Test: method, headers, query, JSON and form bodies and quoting in each language
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — each copied and run once where its runtime is here
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: each language copied from the menu; Java, JavaScript and Python run and their requests received. Go was copied and read but not run: there is no Go here. Before that, nine generated programs (three languages by JSON, form and multipart body) sent the exact request. Limit: a body over 65,535 bytes does not compile in Java. Security: as with Copy as curl, a credential of the request is in what is copied, and goes to the clipboard only.
+
+### FEAT-0240 · Database: chart a result
+
+- **State:** Completed · **Spec:** docs/tools/database.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a bar or line chart of the result in front. The chart code is Analytics' own today and has to move to a shared crate first.
+- [x] Spec first
+- [x] The planner and the drawing moved to a shared crate, Analytics unchanged on screen
+- [x] A Chart view beside the grid: which column is the axis, which are the values
+- [x] Test: the plan for typical results; nulls; too many rows
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a grouped query and one over dates
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Moved to `hs_ui::chart`; Analytics' own chart tests pass unchanged, its screen was not opened on a server again. App: a grouped query as bars and one over dates as a line, on SQLite. Found in the app and fixed: SQLite's dates are text, and the smaller series had no axis drawn for their scale. Speed: the picture is planned when the rows or choices change, from at most 2,000 rows. Security: nothing is sent.
+
+### FEAT-0241 · Email: compare two messages, and a preview by width
+
+- **State:** In-Progress · **Spec:** docs/tools/email.md
+- **Branch:** batch/v0.35.0, feat/email-width-view
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** two versions of a mail compared, and the mail at phone and desktop width. The preview is cleaned text today, so the width view needs the web view and is decided in the spec first.
+- [x] Spec first
+- [x] Compare by text, headers and links
+- [x] The width view: whether a mail's HTML may be drawn at all, and with what blocked
+- [x] Test: the compare; nothing remote is loaded by the preview
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — two mails on Mailpit
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Compare: two mails on a stand-in that answers as Mailpit does (its image is not here), so the real server is still to be tried. Width view: the owner, 2026-12-30, "Build it, all blocked" (ADR-046). App, on the stand-in: a mail at both widths with its own picture; a hostile mail that, opened in an ordinary headless browser, made 17 requests and a silent connection, made none here, and its web, mail, download, new-window and script links and its form did nothing when pressed; none of its text was found under the data folder. Hidden under a dialog and away from the tab. Security: three layers, each tested for what it says. Speed: the page is made once; the window answered within 11 ms while the view was made and took no measurable processor time with it open (WebView2 answers messages while it is made, so a held frame would not show in that figure); it ends 30 s after it was last seen. To be tried by hand: scrolling with the mouse wheel, and the app's shortcuts after a real click in the mail - posted messages cannot show either.
+
+### FEAT-0242 · Scratchpad: link a note to a connection, issue or query
+
+- **State:** Completed · **Spec:** docs/tools/scratchpad.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a note says what it is about, and that thing shows the note.
+- [x] Spec first
+- [x] Links in the note's metadata; a Notes row where the linked item is shown
+- [x] Test: a deleted item leaves the note and drops the link
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a note linked to a connection and opened from it
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Links are in `notes/links.json`, not in the note's text. The Notes menu is in the header band of a tab with a connection. App: a note made from a Redis connection, an issue (a stand-in that answers as Redmine does) and a saved query, each opened from the note. Security: names and addresses only, no credential. Speed: the links are read from disk when they change, not each frame; the files behind them are looked for on the Scratchpad's background walk.
+
+### BUG-0225 · API: a gRPC test takes a saved time for a leaked answer
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md
+- **Branch:** feat/email-width-view
+- **Source:** CI run 981, 2026-12-30; the owner: "Yes, change it"
+- **Scope:** Low, a test only. `a_grpc_request_is_picked_filled_called_and_kept_off_the_disk` looks for the digits `4200` in every saved file to prove the answer is not kept. A workspace's creation time can hold them (`18:55:38.404684200`), so it fails now and then with nothing leaked.
+- [x] The test looks for two words only the answer has, `totalCents` and `SHIPPED`
+- [x] Test: with the answer saved on purpose it fails; without, it passes 60 times of 60
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** No App box: nothing in the app changed.
+
+### BUG-0226 · Build: advisories for zbus and zvariant
+
+- **State:** Completed · **Spec:** docs/09-ci-cd-and-updates.md
+- **Branch:** feat/email-width-view
+- **Source:** `cargo deny check` in the gate, 2026-12-30: RUSTSEC-2026-0740 and RUSTSEC-2026-0741
+- **Scope:** a message on D-Bus can use up memory, cause a panic or end the connection. The crates reach us only through accesskit_unix and atspi, the Linux accessibility bridge; no Windows build contains them. zbus and zbus_macros move to 5.19.2, zvariant to 5.15.2 and zvariant_utils to 4.2.1; nothing else in the lock file moves.
+- [x] The exception for RUSTSEC-2026-0724, accepted 2026-12-28, is taken out of `deny.toml`: 5.19.2 is not affected
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** No Test or App box: no code changed, and nothing on this machine loads them. A Linux build is still to be tried when Linux releases are taken up.
+
+---
+
+## v0.34.0 — Done 2026-12-29
+
+> Shell: incident timeline. Fourth of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0235 · Shell: incident timeline
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/tools/logs.md, docs/03-architecture.md
+- **Branch:** batch/v0.34.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a window of time and what happened in it, on one line of time: errors in open logs, builds, commits, pod events and restarts, and the audit log. A click opens the event in its tool.
+- [x] Spec first
+- [x] A registry of sources on `Services`, beside Find Everywhere's `SearchRegistry`
+- [x] Sources: Logs, Automation, Git, Containers, the audit log
+- [x] The strip and the list, filters by source, and Open Timeline Here from a log record
+- [x] Test: events in order across time zones; a source that fails is named; a cap says what it left out
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a made-up incident on the bench seen from all five sources; a window with nothing in it
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29) on made-up servers (a Jenkins and a Kubernetes stand-in, a log, a repository): Open Timeline Here from a record; errors, builds, commits, pod events and audit records on one line; a server that is not there named with its reason; an event opened at its record; a day without events; idle 0 % of a core, no wait over 1 ms. A commit opens its repository and a build its server, not the commit or the run itself. Not tried: a Docker or Podman engine's events (their formats are tested), a cluster behind a real sign-in. Read for security and speed: nothing signs in until Read Servers is pressed, only the active environment's and shared connections are asked, each read-only; texts are masked by the vault's redactor and log lines by the workspace's rules, seen in the app on a made-up password; nothing found is stored. Four places at once, 30 s each, 2,000 events a place, 5,000 rows; the strip and rows are worked out when an answer or a filter changes, not each frame.
+
+### BUG-0223 · Logs: a jump picks another record while a filter is on
+
+- **State:** Completed · **Spec:** docs/tools/logs.md
+- **Branch:** batch/v0.34.0
+- **Source:** found while building FEAT-0235, 2026-12-29
+- **Scope:** a jump to a line (Problems, Find Everywhere, the timeline) selects the wrong record when a filter leaves others out, and Find Everywhere looks up the id of another record. A record the filter hides opens its tab and says nothing.
+- [x] One meaning for the selection: the record's place in the window
+- [x] A hidden record is said to be hidden
+- [x] Test: a jump behind a filter, seen failing first
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a jump from the timeline to a filtered log
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): with a log filtered to its errors, an event of the timeline opened it at the record it names (the 291st, fifth in the list). The message about a hidden record is the test's. Read for security and speed: an index, nothing else.
+
+### FEAT-0263 · Shell: drag to scroll, and the wheel over sliders and numbers
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md, .claude/rules/ui.md
+- **Branch:** batch/v0.34.0
+- **Source:** the owner, 2026-12-29: click and drag to scroll in a scrollable area, up and down and sideways, dropdown lists too if possible; the mouse wheel over a slider or a number field changes it
+- **Scope:** every scroll area, table and dropdown list in every activity, through one plugin; every slider and number field.
+- [x] Spec first
+- [x] Drag to scroll; what takes drags itself keeps them; only the area it began in scrolls
+- [x] The wheel over a value; a page being scrolled leaves values alone
+- [x] Test: both directions, no click, an area left, a dropdown, the wheel's step and range, a page scrolled past a value
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a list, a table, a dropdown, a slider and a number field
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): Home, the log list, the Audit Log's table and the terminal font's dropdown scroll by dragging; nothing is pressed or chosen. The wheel over a slider (Terminal Font Size) was checked by the owner in v0.195.0; a number field of its own, which goes through the same `Wheel`, is shown by the tests. A closed dropdown does not turn with the wheel, on purpose. Read for security and speed: a page scrolled past a setting never changes it; the plugin looks at a frame's input events only and asks for no frame of its own but while a value is stepping.
+
+---
+
+## v0.33.0 — Done 2026-12-29
+
+> Scratchpad: runbooks. Third of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0234 · Scratchpad: runbooks
+
+- **State:** Completed · **Spec:** docs/tools/scratchpad.md, docs/06-security.md, docs/03-architecture.md
+- **Branch:** batch/v0.33.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a note whose fenced blocks can be run: a SQL statement, an API request, an SSH command, a container restart. Each block names its connection and shows its result under itself, with the time and how it went. Steps run one at a time, by hand.
+- [x] Spec first
+- [x] The block's form in Markdown, readable without HyperStack
+- [x] A runner registry on `Services`; each tool runs its own kind through its own guards and the audit log
+- [x] A write asks first; a protected environment refuses as in the tool; a note opened from elsewhere never runs by itself
+- [x] Test: the parser; a write asked for and refused on a protected environment; a run is in the audit log; a result holds no secret (grep)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — one note with the four kinds of step on the bench; a failing step; a protected environment
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29), on stand-ins and not the bench: one note with a SQLite database, the repository's own SSH test server, and a made-up API and Kubernetes API. Reads ran at once; the update, the command, the restart and a POST asked first, and a cancelled question sent nothing; a delete on a protected environment was refused; a 503, a wrong password and a secret missing from the vault showed as failures; Stop ended a hanging command; Add Step, the palette command and its key work, and the page now follows the step the key runs. The audit log has each write and refusal. The longest window wait was 17 ms and an idle window took 2 % of one core. **Not exercised:** a Docker or Podman engine, a real SSH host or database server, and the question about a request that carries a secret (a test covers it, with the secret looked for on disk). The window could not be made narrow by the scripts; the cards were looked at in the split view instead. Read for security: nothing starts without a press, a test holds that a variable with a fence in it makes no step, the guard sits in each tool's runner and is asked again when the question is answered, results are redacted before they are cut and stay in memory. Read for speed: the note is taken apart only when it, a variable or the theme changes, each step runs as a job, a result keeps 200 rows and 64 K characters and a remote command's output stops at 64 MB. Found on the way and fixed: a killed remote command counted as a success, and one nobody waited for went on.
+
+---
+
+## v0.32.0 — Done 2026-12-29
+
+> Shell: compare environments. Second of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0233 · Shell: compare two environments
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/06-security.md, docs/tools/containers.md, docs/tools/redis.md, docs/tools/queue.md
+- **Branch:** batch/v0.32.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** two environments side by side, only the differences by default: variables, connections, container image versions, Redis keys and queues. The schema compare of Database stays where it is and is linked. Read-only on both sides.
+- [x] Spec first
+- [x] A registry on `Services` that a tool answers through (as `Searcher` does), so the shell reads no tool's store
+- [x] Variables and connection fields; a secret says same, different or missing, never its value
+- [x] Container images by workload, Redis keys and types by a capped scan, queues or topics and their settings
+- [x] Test: pairing by kind and name; a secret's value is in no row, export or file (grep); a side that does not answer is an error, not an empty list
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — two environments on the bench with known differences in each section; one server stopped
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29), on stand-in servers and not the bench: Redis, RabbitMQ's management API and a Kubernetes API for each of two environments, with known differences in each section; one server refusing (No Answer, with its reason) and one hanging (Stop ended the read). 26,000 keys on one side stopped at 20,000 and a key missing there read Not Known; no wait over 100 ms with 20,011 lines. The servers saw reads only. **Not exercised:** a Docker or Podman engine, for want of its command line here (the grouping by service has a test), Kafka, NATS, Redis Streams and MQTT. The right-click menu is covered by a headless test of the real page, since scripted right-clicks open no menu here. Read for security: values are compared in memory and turned into Same or Different in one module; a secret is in no line, copied row or file (test, and a grep of the data folder); connections are opened read-only. Read for speed: comparing runs off the UI thread, at most four servers are read at once for 30 s each, lines are worked out only when something changes and 5,000 are drawn.
+
+---
+
+## v0.31.2 — In-Progress
+
+> Speed: what the review of the existing code found. Filed 2026-12-29, before Compare Environments. Each was checked against the code when it was filed.
+
+### BUG-0213 · Logs: a full window freezes the app and stops alerting
+
+- **State:** Completed · **Spec:** docs/tools/logs.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. Past 200,000 lines each new line moves the whole list under the lock the window needs, and every batch filters all of it again and loses the selected row; a large file opens the same way. Alerts and problem reports remember a count that no longer grows, so new lines never alert again.
+- [x] Old lines are dropped in blocks, and lines are read before the lock is taken
+- [x] The filter, the open rows and the selection follow what was dropped
+- [x] Alerts and reports count from the first line ever read
+- [x] Test: an alert after the window is full; the selection is kept; a timed push past the window
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: a 64 MB file, and a fast source followed past 200,000 lines
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a file of 64 MB and 688,703 lines opened within a second; a log grown by 2,000 lines a second went past 200,000 lines at 4 % of one core with no wait over 28 ms. Opening the large file showed a second fault that the review had not: the line splitter moved the rest of the file for each line, 25 s for 12 MB. An alert after the window is full, and the selection, are covered by the tests only. Read for security: nothing new is read or kept.
+
+### BUG-0214 · Editor: a busy language server holds the window
+
+- **State:** Completed · **Spec:** docs/tools/editor.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. The whole document is written to the server's input on the UI thread; a server that does not read stops the window with no time limit.
+- [x] One writer thread for each client, keeping only the newest text of a file
+- [x] Test: a server that never reads does not hold the caller
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: typing in a large file with a stopped server
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): with rust-analyzer suspended, typing went on with no wait over 36 ms; resumed, it had the newest text. Read for security: no new input.
+
+### BUG-0215 · Redis: Pub/Sub and a scan go on after their tab closes
+
+- **State:** Completed · **Spec:** docs/tools/redis.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. Neither is told to stop; the scan keeps every key it finds with no limit.
+- [x] Closing the tab stops both
+- [x] A scan stops at a limit and says so
+- [x] Test: both end when the tab is dropped; the limit
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: close a tab under each and watch the server's client list
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29), against a stand-in server with 5 million keys: the scan stopped at 200,000 and said so; closing the tab ended a running scan and a subscription at once, seen in the server's connections. Read for security: the limit bounds what a server can make the app keep.
+
+### BUG-0216 · Redis: the key tree draws every row on every frame
+
+- **State:** Completed · **Spec:** docs/tools/redis.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High from some thousand visible keys.
+- [x] Rows are kept until the tree or its open groups change, and only those on screen are drawn
+- [x] Test: the rows are built once for an unchanged tree
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: 50,000 keys on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): 200,000 keys, one group of 5,000 open: nothing when idle, 7 % of one core while scrolling. Read for security: drawing only.
+
+### BUG-0217 · Browser: the window may redraw without pause in the background
+
+- **State:** Completed · **Spec:** docs/tools/browser.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium, to be confirmed in the app: with the cursor in any field and another program in front, `browser_host` asks for a new frame on every frame.
+- [x] Confirm it, then ask only when a page is shown
+- [x] Test: the condition
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: CPU of an idle window behind another
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** confirmed in the app (2026-12-29): behind another window with the cursor in a field, a build of 2026-12-27 took 15.6 % of one core, this one 3.6 % with two followed logs open as well. Read for security: one call that asks which window is in front.
+
+### BUG-0218 · NoSQL: results are copied and formatted on every frame
+
+- **State:** Completed · **Spec:** docs/tools/nosql.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. Matters at a few hundred documents or some large ones.
+- [x] Documents are shared, and rows and text are built once for each run
+- [x] Test: built once for an unchanged run
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: 1,000 documents in each view
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): 1,000 documents of 2 KB in each view, against a stand-in Qdrant: 12 to 19 % of one core while scrolling, no wait over 33 ms. Read for security: drawing only.
+
+### BUG-0219 · Git and shared tree: every line and file is drawn
+
+- **State:** Completed · **Spec:** docs/tools/git-activity.md, docs/04-ui-design.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. The Git diff draws all its lines, both changed-file lists all their files, and the shared tree all its open rows.
+- [x] Only what is on screen is drawn, and the data is shared, not copied
+- [x] Test: a diff of 50,000 lines lays out only its visible ones
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: a regenerated lock file; an ignored build folder taken out of `.gitignore`
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a lock file with 80,000 lines of diff and 4,000 untracked files: no wait over 25 ms. Read for security: drawing only.
+
+### BUG-0220 · Editor: rename, long lines and debugger output
+
+- **State:** In-Progress · **Spec:** docs/tools/editor.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium to low. A rename writes the files that are not open on the UI thread; the longest line is counted again after each edit; a debugged program's output is kept without limit while another tab is in front.
+- [x] Each of the three
+- [ ] Test: one for each
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a rename over 50 files; typing in a file of 150,000 lines; a chatty program behind another tab
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a rename written to 50 files with no wait over 27 ms; typing in 150,000 lines with none over 19 ms. No debug adapter is on this machine, so the chatty program is open in the App check, and has no unit test: a session cannot be made without an adapter. Read for security: a rename writes the same files as before, from another thread.
+
+---
+
+## v0.31.1 — In-Progress
+
+> Security: what the review of the existing code found. Filed 2026-12-29, before Compare Environments. Each was checked against the code when it was filed.
+
+### BUG-0199 · Database: a write can pass as a read on a read-only connection
+
+- **State:** In-Progress · **Spec:** docs/tools/database.md, docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. T-SQL needs no `;` between statements, so `SELECT 1 DELETE FROM dbo.orders` is one statement of class Read, and SQL Server has no read-only session behind it. On PostgreSQL and MySQL the session refuses, but `BEGIN READ WRITE`, `SET transaction_read_only`, `set_config(…)`, `PREPARE … AS DELETE` with `EXPLAIN ANALYZE EXECUTE`, and a MySQL `/*! … */` comment (which the server runs) get round it.
+- [x] SQL Server: a changing verb counts wherever it stands, unquoted
+- [x] A statement that makes the session writable is a write; so is what PREPARE prepares and what EXPLAIN ANALYZE executes
+- [x] MySQL and MariaDB: what an executable comment holds is read
+- [x] Test: each statement above is refused; `MERGE JOIN`, `REPLACE()`, quoted names and strings are still reads
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a read-only SQL Server, PostgreSQL and MySQL on the bench refuse them, and the audit log has the refusal
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** no SQL Server, PostgreSQL or MySQL on this machine now, so the App check is open; the tests read each statement with every engine's rules. Read for security and speed (2026-12-29): the reader runs over a statement once, when it is sent.
+
+### BUG-0200 · Git: a saved token is given to any host
+
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md, docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. The credential helper of a fetch, pull, push or clone answers for every host, so Fetch (`--all`) hands a GitHub token to any other remote that asks for a sign-in.
+- [x] The helper is set for the credential's own address only (`credential.<url>.helper`)
+- [x] Test: `git credential fill` answers for the host and not for another
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: fetch a repository with two HTTP remotes on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** no HTTP remotes on this machine now, so the App check is open; the test asks git itself. Read for security and speed (2026-12-29): the token is only in the helper's environment, as before.
+
+### BUG-0201 · Git: Discard and Delete treat a file name as a pattern
+
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High, loses work. Discard on `[id].tsx` also throws away the changes in `i.tsx` and `d.tsx`; Delete of an untracked `[cd].tmp` also deletes `c.tmp` and `d.tmp`.
+- [x] Paths are literal in every git command that takes them
+- [x] Test: stage, unstage, discard and delete of a bracketed name leave its look-alikes alone
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: Discard on such a file in the Git and Editor panes
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Read for security and speed (2026-12-29): no new command, only a flag.
+
+### BUG-0202 · Git: opening a folder can run a command from its .git/config
+
+- **State:** In-Progress · **Spec:** docs/06-security.md §1
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. `core.fsmonitor` in a repository received as a zip or from a share is run by the first `git status`. docs/06 says that opening a workspace never runs anything.
+- [x] `core.fsmonitor` is off for the commands the app runs
+- [x] Decided: textconv commands are off for every diff, log and blame the app reads; `filter.*` needs a trust question and is BUG-0221
+- [x] Test: a repository with such a config is read and its command does not run
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: open one in the Git and Editor activities
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** textconv commands are off too. Read for security and speed (2026-12-29): no new command, only flags.
+
+### BUG-0203 · SFTP and S3: a name from the server can write outside its folder
+
+- **State:** In-Progress · **Spec:** docs/tools/ssh-sftp.md, docs/tools/s3.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. A file on a Linux host may be named `C:\…` or `..\..\x`, and an S3 key may hold the same; on Windows, copying a folder, Open in Editor and Sync Down then write there.
+- [x] One check in `hs-core` for a name used as a local path: no separators, drive, `..`, control character, reserved device name, or trailing dot or space
+- [x] SFTP folder copy and Open in Editor, S3 Open in Editor and Sync Down use it; a refused name is an error the user sees
+- [x] Test: each kind of bad name; a good one with spaces and other scripts passes
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a folder with such a file on the bench host
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App check is open for SFTP: no bench host on this machine now. Read for security and speed (2026-12-29): the check is on the name alone, before any file is made.
+
+### BUG-0204 · S3 and SSH: Read-Only on a connection does nothing
+
+- **State:** In-Progress · **Spec:** docs/tools/s3.md, docs/tools/ssh-sftp.md, docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. The box is on the form, but both activities ask only the environment. S3 also signs an upload address (presigned PUT) while the tab is locked.
+- [x] The write guard of both asks the connection first, with no Allow Writes for it
+- [x] A presigned PUT is a write
+- [x] Test: every write verb is refused on a read-only connection and recorded
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: upload, delete, rename and a presigned PUT on a read-only S3 and SFTP
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): Delete and New Folder on a read-only S3 connection were refused and its server saw no write. Upload, rename, a presigned PUT and SFTP are covered by the tests only. Read for security and speed (2026-12-29): the guard sits where the write is sent.
+
+### BUG-0205 · API: a typed password or token is saved in plain text
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md, docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. What is typed into Auth goes into the collection file (which a team commits), `history.jsonl` and `layout.json`. docs/05 says never in plain text.
+- [x] Spec first: what Save, Send and closing the tab do with a typed secret, with the vault locked too
+- [x] A typed secret is moved to the vault and kept as `secret:<ulid>`; drafts and history never hold it
+- [x] Files saved before are cleaned when they are next saved, and the user is told
+- [x] Token, key value and session token are masked fields
+- [x] Test: save, send, close and reopen, then grep the data folder and the collection
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: each auth kind, vault open and locked
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a bearer token, vault open and locked: masked, moved to the vault by Save, refused by Save and Send while locked, and in no file after the app was closed. The other kinds share the field and are covered by the tests. Read for security and speed (2026-12-29): the drafts are cleaned where they are saved, not for every frame.
+
+### BUG-0206 · Database and Containers: a confirmed write does not ask the guard again
+
+- **State:** In-Progress · **Spec:** docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. If the environment becomes protected while the question is on screen, Run Anyway, Import and the container, cluster and Compose verbs still go through.
+- [x] The refusal is asked again where the write starts
+- [x] Test: a protected environment set between the question and the answer refuses
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: both activities
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the open question covers the title bar, so the environment cannot be switched by hand under it; the tests cover the refusal. Read for security and speed (2026-12-29): one check more for each write.
+
+### BUG-0207 · API, Devtools and variables: a secret shown, kept or left behind
+
+- **State:** In-Progress · **Spec:** docs/06-security.md, docs/tools/api-client.md, docs/tools/devtools.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. A failed request shows the whole address with an API key in it; a pasted JWT is saved in `layout.json`; a secret copied from the variable popup stays on the clipboard.
+- [x] The error is redacted
+- [x] The JWT is not saved
+- [x] The popup clears the clipboard as Settings does
+- [x] Test: one for each, with a grep of the data folder for the JWT
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: each of the three
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a failed request with a key in its address names the host only; a pasted JWT is in no file after the app was closed. The popup's clipboard was not tried. Read for security and speed (2026-12-29): nothing new for a frame but one flag.
+
+### BUG-0208 · Terminal and SSH: a host can write the clipboard, and a paste can run a command
+
+- **State:** In-Progress · **Spec:** docs/tools/terminal.md, docs/tools/ssh-sftp.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. OSC 52 is on although the spec says off, and text with the end-of-paste sequence in it leaves bracketed paste, so the shell runs what follows.
+- [x] OSC 52 is off
+- [x] Escape characters are taken out of a bracketed paste
+- [x] Test: the clipboard sequence raises no event; a paste holds one end marker
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: both, in a local shell and over SSH
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): the clipboard sequence in a local shell wrote nothing. The paste and SSH are covered by the tests only. Read for security and speed (2026-12-29): the escape characters are taken out once, in the paste.
+
+### BUG-0209 · SFTP: a file that claims a huge size ends the app
+
+- **State:** In-Progress · **Spec:** docs/tools/ssh-sftp.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. The room for a download is reserved from the size the server gives; one that cannot be reserved ends the process, with the unsaved work of every tab. A download is also held whole in memory.
+- [x] No reservation from the server's number
+- [x] A download is written as it arrives
+- [x] Test: a claimed size of 100 TB is read to its real end
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a sparse file on the bench host; a large download
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App check is open: no bench host on this machine now. Read for security and speed (2026-12-29): a download holds one block at a time.
+
+### BUG-0210 · Service clients: an API key follows a redirect to another host
+
+- **State:** In-Progress · **Spec:** docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. Only `Authorization` and cookies are taken off by the HTTP library; `X-Api-Key`, `PRIVATE-TOKEN`, `X-Redmine-API-Key`, `api-key` and `X-ClickHouse-Key` are sent on.
+- [x] One redirect rule for the shared client, Qdrant and ClickHouse: stop where scheme, host or port changes, and say so
+- [x] Test: a server that redirects to another port: the second never sees the key; one on the same host is followed
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a redirecting address
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App check is open; the test uses two servers on two ports. Read for security and speed (2026-12-29): one more request only where a server redirects.
+
+### BUG-0211 · Analytics: Superset SQL Lab checks only the first word
+
+- **State:** In-Progress · **Spec:** docs/tools/analytics.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. `WITH d AS (DELETE …)` and `EXPLAIN ANALYZE DELETE …` pass as reads.
+- [x] A changing verb anywhere outside strings and names is refused
+- [x] Test: both statements, and a read that has such a word in a string
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: SQL Lab, if a Superset is on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** no Superset on this machine now, so the App check is open. Read for security and speed (2026-12-29): the statement is read once, when it is sent.
+
+### BUG-0212 · Small gaps found by the review
+
+- **State:** In-Progress · **Spec:** docs/06-security.md, docs/tools/nosql.md, docs/tools/redis.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Low. A changed SSH host key of another type reads as a first connection; Print of a Markdown preview runs the file's own script; `urldecode` in the API client panics on a cut character; CouchDB database and Qdrant collection names are not encoded; the MongoDB, Qdrant, CouchDB and Redis sessions do not check their own `read_only`; Redis `EVAL` skips the typed confirmation.
+- [x] Each of the six
+- [x] Test: one for each
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: the host key question, Print, and `EVAL` on an unlocked protected tab
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): `EVAL` asks first. The host key question and Print are covered by the tests only. Read for security and speed (2026-12-29): nothing for a frame but one flag.
+
+### BUG-0222 · Shell: the notifications panel hides all but one entry
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md
+- **Branch:** batch/v0.31.1
+- **Source:** found while checking FEAT-0231 in the app, 2026-12-29
+- **Scope:** opened once with one entry, the panel keeps that height: the entries under a long first one were there but out of sight.
+- [x] The list asks for its own height
+- [x] No unit test: one line of layout, seen in the app instead
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: the panel after an export and a query
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): opened with one entry, then with four: all four show. Read for security and speed: a height, nothing else.
+
+---
+
+## v0.31.0 — Done 2026-12-29
+
+> Shell: done and healthy. First of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0231 · Shell: notify when long work is done
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/03-architecture.md
+- **Branch:** batch/v0.31.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** when work that took longer than a set time (10 s by default) ends while the HyperStack window is not in front, the taskbar button asks for attention and the bell has an entry that opens the tab it came from. Counted: every Job, a Database run, and a bell in a terminal or SSH tab. `Event::JobFinished` exists and nothing publishes it.
+- [x] Spec first
+- [x] `Jobs` hands each end over once (`Jobs::take_finished`); the shell decides from the job's time, its outcome and the window's focus
+- [x] A Database run and a terminal or SSH bell reach the same place, from a tab in the background too
+- [x] Settings → General: on or off, and the shortest time
+- [x] Test: a long job with the window away asks once, a short one, a cancelled one, a server job and one with the window in front do not; a failure says it failed
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a long query and an export with another window in front, one that fails, the setting off
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** gate: the full local gate with the first v0.31.1 fixes on top, and CI on the branch itself. The end of one terminal command cannot be known without shell integration (FEAT-0248); until then a terminal asks through its bell. `Event::JobFinished` was not used: it carries no time, and it still has no publisher. In the app (2026-12-29): a query of 11 s, one stopped by its 30 s limit, a PowerShell bell, a click on an entry (it did nothing at first: the selectable text took the click; fixed) the setting off, and an export of 29 s with another window in front; its entry was below the export's own message in a panel too short to show both (BUG-0222). Read for security and speed: titles only, never the statement; at most one entry a tab until the user is back; nothing repaints an idle window.
+
+### FEAT-0232 · Home: environment health
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/06-security.md
+- **Branch:** batch/v0.31.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a board on Home for the active environment: each of its connections as up, slow, down or not checked, with the time it took and what the server said; a click opens it in its tool. It asks through the code behind Test Connection (`conn_test`), which covers every kind that has a server.
+- [x] Spec first
+- [x] Checks are asked for: Check Now for all or one; a repeat is off by default and runs only while Home is in front
+- [x] A few at a time, each with a time limit; a refused sign-in is not repeated by itself, so an account is never locked by the board
+- [x] Empty, checking, vault-locked and missing-variable states in words; presentation mode masks the names
+- [x] Test: the states from their outcomes; only the active environment's connections; the limit on how many run at once; a refused sign-in is not repeated; a switch of environment drops the old answers
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — connections up, down, slow and with a wrong password on the bench; a switch of environment; a narrow window
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** read for security and speed (2026-12-29). A check is a real sign-in, so none is made unasked and a failed one is never repeated by itself; the answers stay in memory only. The connection list is copied and sorted once a second, not for every frame; four checks at once, ten seconds each. In the app: up, slow, down, a missing key, a refused password, the repeat, a switch to a protected environment and a card opening its tab. The bench was not up on this machine: SQLite, and stand-ins for Redis and Qdrant on the loopback address, answered.
+
+---
+
+## v0.30.0 — Done 2026-12-29
+
+> **Shipped in:** app v0.192.0, 2026-12-29 (CI run 955 on the branch, release run 956 on `main`)
 
 > The owner, 2026-12-26: "can you continue on these from the checklist … Phase 3 - Reach … Audit log, presentation mode". Sixth of six batches filed that day (v0.25.0 to v0.30.0), run in that order. The plugin API (WASM) is deferred and has no item ("Defer WASM, Remain what Hyperstack have now, for now"); detachable tabs were not asked for.
 
 ### FEAT-0228 · Shell: an audit log of writes and destructive commands
 
-- **State:** Pending · **Spec:** docs/06-security.md (a new section), docs/05-data-model-and-storage.md
+- **State:** Completed · **Spec:** docs/06-security.md (a new section), docs/05-data-model-and-storage.md
 - **Branch:** batch/v0.30.0
 - **Source:** the owner, 2026-12-26: "Audit log scope: writes and destructive commands only"; docs/02-features.md "Session audit log of commands run (local only)"
 - **Scope:** one local record per write or destructive command in any tool: time, tool, connection, environment, verb, target and outcome; a statement is stored redacted and a value never. Reads are not recorded. No tool runs its commands through one shared function, so each tool's guarded run path calls one recorder on `Services`. Identity's own log (`idm/audit.jsonl`) stays as it is.
-- [ ] Spec first: what a record holds and never holds, where it is stored under the data folder, how long it is kept, which verbs of which tools count as a write
-- [ ] `hs_core` recorder on `Services`: append off the UI thread, redaction through `hs_core::secrets::redact`, a size or age cap
-- [ ] Every tool with a write path records through it: Database, NoSQL, Redis, S3, Queue, Containers, SSH file actions, Identity (beside its own log), ETL, Automation, Git hosts
-- [ ] The viewer: a `DataTable` with filters by tool, connection, environment and time, the picked row's detail, Export, and Clear behind a typed confirmation; a palette command and a shortcut
-- [ ] Test: a write is recorded and a read is not; a refused write on a protected environment is recorded as refused; a secret written by a test is not in the data folder afterwards (grep)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a write in three tools on the bench, each seen in the viewer; filter, export, Clear; the viewer through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: what a record holds and never holds, where it is stored under the data folder, how long it is kept, which verbs of which tools count as a write
+- [x] `hs_core` recorder on `Services`: append off the UI thread, redaction through `hs_core::secrets::redact`, a size or age cap
+- [x] Every tool with a write path records through it: Database, NoSQL, Redis, S3, Queue, Containers, SSH file actions, Identity (beside its own log), ETL, Automation, Git hosts
+- [x] The viewer: a `DataTable` with filters by tool, connection, environment and time, the picked row's detail, Export, and Clear behind a typed confirmation; a palette command and a shortcut
+- [x] Test: a write is recorded and a read is not; a refused write on a protected environment is recorded as refused; a secret written by a test is not in the data folder afterwards (grep)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a write in three tools on the bench, each seen in the viewer; filter, export, Clear; the viewer through *Checking a screen*
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0197 · Shell: nothing tells the log redactor a secret
+
+- **State:** Completed · **Spec:** docs/06-security.md §9 and its addendum of 2026-12-28
+- **Branch:** batch/v0.30.0
+- **Source:** found on 2026-12-28 while reading for FEAT-0228
+- **Scope:** `logging::Redactor` replaces the secrets it knows, and no code calls its `add`, so a secret in a log line would be written as it is. The vault store adds each value it gives out or takes in; the log and the audit log share the redactor. No line with a secret in it has been seen.
+- [x] The vault store feeds the redactor on read and on write
+- [x] Test: a secret read from the vault and then logged is `***` in the file (grep of the data folder)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a connection with a password used; the log and the audit folder searched for it
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0198 · Git: a host that never answers its version holds the repositories back
+
+- **State:** Completed · **Spec:** docs/tools/git.md
+- **Branch:** batch/v0.30.0
+- **Source:** found on 2026-12-28: `a_host_is_asked_its_version_only_where_it_has_one` hung once Windows' Simple TCP/IP Services listened on port 9 of this machine
+- **Scope:** `HostTab::fetch` awaits `hosts::version` before `hosts::list_projects`, and `ai::http_client` gives a silent connection 120 s. The version request gets a limit of 10 s; no version is an empty header item, as before.
+- [x] The version request has its own time limit
+- [x] Test: the existing test, unchanged, ends on a port that takes a connection and never answers
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a host on a silent port gives its error, not two minutes of waiting for the version
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0229 · Shell: presentation mode
 
-- **State:** Pending · **Spec:** docs/06-security.md §7 · docs/04-ui-design.md
+- **State:** Completed · **Spec:** docs/06-security.md §7 · docs/04-ui-design.md
 - **Branch:** batch/v0.30.0
 - **Source:** the owner, 2026-12-26; docs/06-security.md §7: "masks all hostnames, usernames and IPs in titles, trees and status bar, for screen sharing"
 - **Scope:** a palette command and a rebindable shortcut turn it on and off; while on, host names, user names and IP addresses are masked in what the shell draws (tab titles, the header band, the sidebar's connection rows, the status bar, Home's Recent) and a mark in the title bar says so. What a tool draws itself (terminal output, query results, a log) is not masked in this item; the spec says so. Off at every start.
-- [ ] Spec first: what is masked, where, what is not, and how a masked name still tells two connections apart
-- [ ] One masker in `hs_core` (host, user and IP as whole tokens, never a substring) and the mode's flag where every drawer can read it
-- [ ] The shell's titles, header band, sidebar rows, status bar and Home apply it; the title-bar mark; the command and shortcut
-- [ ] Test: the masker on host names, `user@host`, IPv4, IPv6 and a URL; a title drawn with the mode on shows none of them; two connections keep different masked names
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — SSH, Database and S3 tabs open, the mode on and off; titles, header band, sidebar and status bar looked at
-- [ ] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: what is masked, where, what is not, and how a masked name still tells two connections apart
+- [x] One masker in `hs_core` (host, user and IP as whole tokens, never a substring) and the mode's flag where every drawer can read it
+- [x] The shell's titles, header band, sidebar rows, status bar and Home apply it; the title-bar mark; the command and shortcut
+- [x] Test: the masker on host names, `user@host`, IPv4, IPv6 and a URL; a title drawn with the mode on shows none of them; two connections keep different masked names
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — SSH, Database and S3 tabs open, the mode on and off; titles, header band, sidebar and status bar looked at
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
 
-## v0.29.0 — In-Progress
+## v0.29.0 — Done 2026-12-28
+
+> **Shipped in:** app v0.191.0, 2026-12-28
 
 > The owner, 2026-12-26: "Phase 3 - Reach … gRPC, mock server, OpenAPI export". Fifth of the six batches filed that day. "New dependencies: gRPC (B3) … Carry on."
 
@@ -259,7 +1337,9 @@ Change Request : CR-0125
 
 ---
 
-## v0.28.0 — In-Progress
+## v0.28.0 — Done 2026-12-29
+
+> **Shipped in:** app v0.190.0, 2026-12-28
 
 > The owner, 2026-12-26: "Shell: drag and drop, global search, installed mode", then "Remain Portable, not need install mode". Fourth of the six batches filed that day. Installed mode has no item; ADR-017's per-user fallback stays as it is.
 
@@ -306,20 +1386,20 @@ Change Request : CR-0125
 
 ### FEAT-0222 · Shell: files dropped on the window open where they belong
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
+- **State:** Completed · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
 - **Branch:** batch/v0.28.0
 - **Scope:** a file or folder dragged from the OS onto the window: onto a tab that accepts local files (an S3 or SFTP listing uploads it there, behind that tool's guards), else it opens in the Editor; a drop target is outlined while the files hover. Nothing handles an OS drop today.
 - [x] Spec first: which tab takes a drop and what it does with it, the hover outline, several files at once, a folder
 - [x] The shell reads egui's hovered and dropped files and gives them to the tab in front when its `Tool::drop_hint` answers, else opens them; S3 and SSH upload, after a question
 - [x] Test: a dropped file routed to the front tab when it accepts local files and to the Editor when it does not; a protected environment refuses the upload
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
-- [ ] App: `--data-dir` on a scratch folder — a file dropped on the Editor, on Home, on an S3 listing and on an SFTP pane
+- [x] App: a file dropped on the Editor, on Home, on an S3 listing and on an SFTP pane — by the owner by hand, 2026-12-29 ("Both work")
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** not `Accept` and `OpenRequest::File`, as first planned: `accepts` is one list per tool, whatever the tab shows, and Search Everywhere sends `File` too, so a file opened could have become a file uploaded. The tests upload to a WebDAV stand-in; SSH's drop has none (it needs a server) and shares the job Paste uses. A scripted drag did not reach the app on 2026-12-28, so the App box waits for the owner's hand
+- **Notes:** not `Accept` and `OpenRequest::File`, as first planned: `accepts` is one list per tool, whatever the tab shows, and Search Everywhere sends `File` too, so a file opened could have become a file uploaded. The tests upload to a WebDAV stand-in; SSH's drop has none (it needs a server) and shares the job Paste uses. A scripted drag did not reach the app on 2026-12-28, so the App check was the owner's
 
 ### FEAT-0223 · Shell: dragging between tools
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
 - **Branch:** batch/v0.28.0
 - **Depends on:** FEAT-0222
 - **Scope:** one typed drag payload in `hs_ui` (local file, remote file, text, connection) and the three routes docs/02 names: a file to the Editor, a file to SFTP or S3, a result to an API request's body. A drag over the tab strip brings that tab to the front after a moment, so the drop can land in it.
@@ -327,7 +1407,7 @@ Change Request : CR-0125
 - [x] The payload in `hs_core` and its helpers in `hs_ui::drops`; sources: the Editor's project tree, an S3 object, an SFTP file, a Database result's cell or rows; targets by `Tool::drop_hint`
 - [x] Test: each route with egui_kittest (a real pointer drag sets the payload, the target takes it, the other tabs give no hint, so no outline); a resting drag brings a tab forward once
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
-- [ ] App: `--data-dir` on a scratch folder — each of the three routes by hand, and a drag over the tab strip
+- [x] App: each of the three routes by hand, and a drag over the tab strip — by the owner by hand, 2026-12-29 ("Both work")
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** a remote file is opened by the tool that listed it, not sent as an `OpenRequest`: only that tool can read it. A connection is not dragged; docs/02 names no route for one. An SSH file as a source has no test (it needs a server), and the shell's own part - the outline and which tab gets the drop - is only seen in the app. The gate's first run failed on one new test, which ran its query before the session was up; after that test's fix, format, clippy and the app crate's suite were run again, not the whole gate. CI run 949 then failed on the project tree's drag test: it expected `%TEMP%`'s spelling of the folder, not the disk's. Corrected with the owner's yes; the whole gate and the app's tests with both spellings passed on 2026-12-28
 
@@ -349,7 +1429,7 @@ Change Request : CR-0125
 
 ## v0.27.0 — In-Progress
 
-> **Shipped in:** app v0.189.0, 2026-12-28 (CI run 947 on the branch, release run 948 on `main`). Open: the boxes of FEAT-0216, FEAT-0217 and FEAT-0218 that need a Linux or macOS build or a hand on the mouse
+> **Shipped in:** app v0.189.0, 2026-12-28 (CI run 947 on the branch, release run 948 on `main`). Open: the box of FEAT-0216 that needs a Linux and a macOS build
 
 > The owner, 2026-12-26: "Editor: tree-sitter, minimap, snippets, formatter, three-way merge". Third of the six batches filed that day. Languages, the owner's answer: "Rust, Java, JavaScript/TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML/CSS and Bash." VS Code extensions are deferred ("remain what hyperstack have now, for now").
 
@@ -370,7 +1450,7 @@ Change Request : CR-0125
 
 ### FEAT-0217 · Editor: folding
 
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.5
+- **State:** Completed · **Spec:** docs/tools/editor.md §4.5
 - **Branch:** batch/v0.27.0
 - **Depends on:** FEAT-0216
 - **Scope:** fold markers in the gutter; ranges from the syntax tree where there is a grammar and from indentation where there is none; Fold, Unfold, Fold All and Unfold All as commands with keys; a folded range shows a marker at its end and opens when the cursor, a search hit or a go-to lands inside it. Folded ranges are kept with the tab. BUG-0064 was closed by removing the promise from the docs; this builds it.
@@ -378,13 +1458,13 @@ Change Request : CR-0125
 - [x] The view's line mapping (document line to drawn row) with folds; every user of it (cursor moves, selection, find, the gutter's breakpoints and blame, scrolling) goes through it
 - [x] Test: a fold hides its lines and the lines after it keep their numbers; cursor down steps over a fold; a find hit inside a fold opens it; an edit above a fold moves it; multi-cursor edits with a fold between them
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
-- [ ] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold — 2026-12-27: all but Ctrl+click (Notes)
+- [x] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold — 2026-12-27; Ctrl+click by the owner by hand, 2026-12-29 ("All three work")
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App box stays open for Ctrl+click beside a fold: the harness here sends no key held down. The four commands were run by keys rebound to F-keys in the scratch profile, for the same reason. The README screenshot is retaken with FEAT-0218, which changes the same picture.
+- **Notes:** Ctrl+click beside a fold was the owner's to try: the harness here sends no key held down. The four commands were run by keys rebound to F-keys in the scratch profile, for the same reason. The README screenshot is retaken with FEAT-0218, which changes the same picture.
 
 ### FEAT-0218 · Editor: the minimap
 
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.5, §8
+- **State:** Completed · **Spec:** docs/tools/editor.md §4.5, §8
 - **Branch:** batch/v0.27.0
 - **Depends on:** FEAT-0216
 - **Scope:** a scaled picture of the file at the editor's right edge with the visible part marked; a click or a drag scrolls; drawn from the highlighter's spans and cached per buffer version, never rebuilt per frame; Settings → Editor → Show Minimap, and a toolbar-free toggle command. Left out while an inner tab is maximized only if it is a column of the pane; the spec decides.
@@ -392,9 +1472,9 @@ Change Request : CR-0125
 - [x] The minimap in `hs-editor`'s view; the setting and the command
 - [x] Test: the cache is rebuilt on an edit and not on a frame; a click at the middle scrolls to the middle; a 100,000-line file draws within the frame budget
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — on and off, click, drag, a long file, a narrow window, both themes
+- [x] App: `--data-dir` on a scratch folder — on and off, click, drag, a long file, a narrow window, both themes — 2026-12-27; the drag and Alt+Shift+M by the owner by hand, 2026-12-29 ("All three work")
 - [x] Docs: spec · README (screenshot retaken) · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the gate ran on 2026-12-27; the drag test was added after it, and `cargo test -p hs-editor`, clippy and fmt were run again. In the app, the same day: on and off with a key, a click, a 36,000-line file, a small one, beside the assistant, folded and not, light and dark, the setting. **App** stays open for one thing: the harness cannot drag (it does not move the pane's divider either), so dragging the mark is covered only by `a_drag_of_the_frame_scrolls_the_text`, which sends the view a press, moves and a release; it is still to be tried by hand, as is Alt+Shift+M (pressed here as F3).
+- **Notes:** the gate ran on 2026-12-27; the drag test was added after it, and `cargo test -p hs-editor`, clippy and fmt were run again. In the app, the same day: on and off with a key, a click, a 36,000-line file, a small one, beside the assistant, folded and not, light and dark, the setting. The harness cannot drag (it does not move the pane's divider either), so dragging the mark was covered only by `a_drag_of_the_frame_scrolls_the_text`, which sends the view a press, moves and a release, until the owner tried it, with Alt+Shift+M (pressed here as F3).
 
 ### FEAT-0219 · Editor: snippets with tab stops
 
@@ -460,9 +1540,9 @@ Change Request : CR-0125
 
 ---
 
-## v0.26.0 — In-Progress
+## v0.26.0 — Done 2026-12-29
 
-> **Shipped in:** app v0.188.0, 2026-12-27 (CI run 943 on the branch, release run 944 on `main`). Open: the App boxes of BUG-0188 (no Qdrant server here) and BUG-0189 (the harness presses no Ctrl keys)
+> **Shipped in:** app v0.188.0, 2026-12-27 (CI run 943 on the branch, release run 944 on `main`).
 
 > The owner, 2026-12-26: "NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication". Second of the six batches filed that day. The spec's stale parts (two sections numbered 12, a trait listing that is not the code's) are corrected with the first item that touches them.
 
@@ -505,16 +1585,16 @@ Change Request : CR-0125
 
 ### BUG-0189 · Explain's Ctrl+Shift+X never fires
 
-- **State:** In-Progress · **Spec:** docs/tools/database.md, docs/tools/nosql.md (keys)
+- **State:** Completed · **Spec:** docs/tools/database.md, docs/tools/nosql.md (keys)
 - **Branch:** batch/v0.26.0
 - **Scope:** found by FEAT-0208. `egui-winit` makes Ctrl with X, C or V a cut, copy or paste event whatever Shift and Alt are, so Database's Explain key never came as a key press, and NoSQL's new one would not have either. Both are Ctrl+Shift+Q (the query plan) now; a key a user set stays.
 - [x] Reproduce: `no_default_is_a_key_the_window_layer_takes` failed on both — 2026-12-27
 - [x] Fix: the two defaults
 - [x] Test: the same, over every default
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
-- [ ] App: `--data-dir` on a scratch folder — the key in a Database and a NoSQL tab
+- [x] App: the key in a Database and a NoSQL tab — the owner by hand, 2026-12-29 ("All three work")
 - [x] Docs: specs · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App box stays open: the harness that drives the app in the background sends no Ctrl, so nobody has pressed the key yet.
+- **Notes:** the harness that drives the app in the background sends no Ctrl, so the key was the owner's to press.
 ### BUG-0190 · A dropdown in a dialog opens behind it
 
 - **State:** Completed · **Spec:** docs/04-ui-design.md

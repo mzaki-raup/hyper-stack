@@ -7,18 +7,21 @@
 //! and dispatches a workflow. It has no call to cancel a run or read its
 //! log, so those are left to the server's web page (Open in Browser).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use async_trait::async_trait;
 use base64::Engine;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
+use crate::compare::pick;
 use crate::driver::{
-    Caps, Driver, Job, Listing, LogChunk, MAX_RUNS, QueueItem, Result, Run, RunForm, ServerInfo,
-    iso_ms,
+    Caps, Commit, Driver, Job, Listing, LogChunk, MAX_RUNS, Made, QueueItem, Result, Run, RunForm,
+    RunState, ServerInfo, iso_ms,
 };
-use crate::github::{REF, branch_names, dispatch_inputs, gh_state, ref_param};
+use crate::github::{
+    REF, branch_names, compare_path, compared, dispatch_inputs, gh_state, ref_param,
+};
 use crate::profile::ConnectConfig;
 use hs_core::service_http::{Http, s, seg};
 
@@ -57,6 +60,22 @@ fn run(t: &Value, web: &str, repo: &str) -> Run {
     }
 }
 
+/// How many pages of tasks are read for the last good run.
+const PAGES_BACK: usize = 6;
+
+/// The jobs of the runs that passed as a whole.
+fn good_whole_runs(runs: &[Run]) -> Vec<Run> {
+    let bad: HashSet<&str> = runs
+        .iter()
+        .filter(|r| !matches!(r.state, RunState::Success | RunState::Skipped))
+        .map(|r| r.number.as_str())
+        .collect();
+    runs.iter()
+        .filter(|r| !bad.contains(r.number.as_str()))
+        .cloned()
+        .collect()
+}
+
 impl Forgejo {
     pub async fn connect(cfg: &ConnectConfig) -> Result<Forgejo> {
         let http = cfg.http(&format!("{}/api/v1", cfg.url))?;
@@ -76,9 +95,16 @@ impl Forgejo {
 
     /// The repository's action tasks, newest first.
     async fn tasks(&self) -> Result<Vec<Value>> {
+        self.tasks_page(1).await
+    }
+
+    async fn tasks_page(&self, page: usize) -> Result<Vec<Value>> {
         let v = self
             .http
-            .get_json(&format!("/repos/{}/actions/tasks?limit=50", self.repo))
+            .get_json(&format!(
+                "/repos/{}/actions/tasks?limit=50&page={page}",
+                self.repo
+            ))
             .await?;
         Ok(v.get("workflow_runs")
             .and_then(Value::as_array)
@@ -235,6 +261,64 @@ impl Driver for Forgejo {
         Err("Forgejo's API has no call to cancel a run; use its web page".into())
     }
 
+    /// Forgejo lists a run's jobs, each with the run's number, so a good
+    /// job may belong to a run that failed: a run is good when every job of
+    /// it is.
+    async fn last_good(&mut self, job: &Job, bad: &Run) -> Result<Option<Run>> {
+        let mut runs: Vec<Run> = Vec::new();
+        for page in 1..=PAGES_BACK {
+            let tasks = self.tasks_page(page).await?;
+            let last = tasks.len() < 50;
+            let mine = tasks.iter().filter(|t| s(t, "workflow_id") == job.id);
+            runs.extend(mine.map(|t| run(t, &self.web, &self.repo)));
+            // The oldest run read may have more jobs on the next page.
+            let whole = match runs.last() {
+                Some(oldest) if !last => {
+                    let n = oldest.number.clone();
+                    runs.iter().filter(|r| r.number != n).cloned().collect()
+                }
+                _ => runs.clone(),
+            };
+            let good = good_whole_runs(&whole);
+            let found = pick(&good, bad, false);
+            if found.is_some() || last || page == PAGES_BACK {
+                return Ok(found.or_else(|| pick(&good, bad, true)));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn made(&mut self, job: &Job, run: &Run) -> Result<Made> {
+        let mut revision = String::new();
+        for page in 1..=PAGES_BACK {
+            let tasks = self.tasks_page(page).await?;
+            if let Some(t) = tasks
+                .iter()
+                .find(|t| s(t, "id") == run.id && s(t, "workflow_id") == job.id)
+            {
+                revision = s(t, "head_sha");
+                break;
+            }
+            if tasks.len() < 50 {
+                break;
+            }
+        }
+        Ok(Made {
+            revision,
+            params: Err("Forgejo's API does not give a run's inputs".into()),
+        })
+    }
+
+    async fn commits(
+        &mut self,
+        _job: &Job,
+        good: (&Run, &str),
+        bad: (&Run, &str),
+    ) -> Result<Vec<Commit>> {
+        let path = compare_path(&self.repo, good.1, bad.1)?;
+        Ok(newest_first(&self.http.get_json(&path).await?))
+    }
+
     async fn log(&mut self, _job: &Job, _run: &Run, _from: u64) -> Result<LogChunk> {
         Err("Forgejo's API has no call to read a run's log; use its web page".into())
     }
@@ -266,5 +350,44 @@ impl Driver for Forgejo {
                 since_ms: None,
             })
             .collect())
+    }
+}
+
+/// The commits of a compare answer. It has GitHub's shape, but lists the
+/// newest first where GitHub lists it last.
+fn newest_first(v: &Value) -> Vec<Commit> {
+    let mut list = compared(v);
+    list.reverse();
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_compare_answer_keeps_the_newest_commit_first() {
+        let v = serde_json::json!({"commits": [
+            {"sha": "new", "commit": {"message": "two"}},
+            {"sha": "old", "commit": {"message": "one"}},
+        ]});
+        assert_eq!(newest_first(&v)[0].id, "new");
+    }
+
+    #[test]
+    fn a_run_is_good_only_when_every_job_of_it_passed() {
+        let r = |number: &str, state| Run {
+            number: number.into(),
+            state,
+            ..Default::default()
+        };
+        let runs = [
+            r("#5", RunState::Success),
+            r("#5", RunState::Failure),
+            r("#4", RunState::Success),
+            r("#4", RunState::Skipped),
+        ];
+        let good = good_whole_runs(&runs);
+        assert!(good.len() == 2 && good.iter().all(|r| r.number == "#4"));
     }
 }

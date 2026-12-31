@@ -33,6 +33,7 @@ minisign-verify = { workspace = true }
 dirs = { workspace = true }
 ulid = { workspace = true }
 semver = { workspace = true }
+similar = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }
 regex = { workspace = true }

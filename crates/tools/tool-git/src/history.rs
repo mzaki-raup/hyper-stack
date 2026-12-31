@@ -48,6 +48,8 @@ pub enum Pick {
     Cherry(String),
     BranchAt(String),
     TagAt(String),
+    /// This one was good: find what broke it since.
+    BisectFrom(String),
 }
 
 pub struct HistoryView {
@@ -476,6 +478,17 @@ impl HistoryView {
                             .clicked()
                         {
                             menu_pick = Some(Pick::TagAt(c.id.clone()));
+                            ui.close();
+                        }
+                        if ui
+                            .button(format!(
+                                "{} {}",
+                                ph::MAGNIFYING_GLASS,
+                                s.t("git-menu-bisect-from")
+                            ))
+                            .clicked()
+                        {
+                            menu_pick = Some(Pick::BisectFrom(c.id.clone()));
                             ui.close();
                         }
                     });

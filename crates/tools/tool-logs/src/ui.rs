@@ -985,7 +985,7 @@ pub struct LogsTool {
     highlights_open: bool,
     /// How far `report_problems` has scanned, so each record is
     /// considered once however many frames it survives.
-    reported_upto: usize,
+    reported_upto: u64,
     /// Saved investigations (§15.7) and the name being typed for a new
     /// one; `None` when the dialog is closed.
     views: Vec<crate::views::Investigation>,
@@ -997,6 +997,8 @@ pub struct LogsTool {
     /// The comparison table is open, and how big a move it reports.
     diff_open: bool,
     diff_threshold: u32,
+    /// The Patterns panel (§23), while it is open.
+    patterns: Option<PatternPanel>,
     /// The monospace glyph width, and the scale it was measured at.
     /// Measuring takes egui's font write lock, so it is done when the
     /// scale changes rather than every frame.
@@ -1016,6 +1018,10 @@ pub struct LogsTool {
     rows: Vec<crate::shape::Row>,
     /// How far `rows` was built, so appends extend rather than rebuild.
     rows_upto: usize,
+    /// Rows cut at the top since the list was last drawn, and where it was
+    /// scrolled to: the lines being read stay where they are.
+    rows_cut: usize,
+    list_offset: f32,
     rows_collapse: bool,
     /// Runs the user has opened; keyed by the run's first position.
     expanded: std::collections::HashSet<usize>,
@@ -1045,6 +1051,39 @@ pub struct LogsTool {
     /// Open in Kibana's state, whether it acts and its tooltip, as last
     /// worded.
     kibana_tip: Option<((usize, u8), bool, String)>,
+}
+
+/// The Patterns panel (docs/tools/logs.md §23): the count so far, the
+/// reader that adds to it, and its rows as last worded.
+#[derive(Default)]
+struct PatternPanel {
+    /// The window and the filters it counts; another one starts it over.
+    of: Option<(Arc<Mutex<Shared>>, u64, Vec<Chip>)>,
+    found: Arc<Mutex<crate::patterns::Patterns>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    reader: Option<tokio::task::JoinHandle<()>>,
+    since: String,
+    only_new: bool,
+    table: hs_ui::table::TableState,
+    /// What `rows` was made for: the count's version, the time and Only
+    /// New, and the view's time zone.
+    rows_of: Option<(u64, Option<chrono::DateTime<chrono::Utc>>, bool, bool)>,
+    rows: Vec<Vec<String>>,
+    /// Of each row, its pattern, its level and whether it is new.
+    facts: Vec<(String, Option<Level>, bool)>,
+    new: usize,
+}
+
+impl PatternPanel {
+    fn stop(&self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Drop for PatternPanel {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 /// What Open in Kibana's button says, and whether it acts: the Fluent key
@@ -1128,6 +1167,26 @@ struct Stats {
     top_fields: Vec<(String, Vec<(String, usize)>)>,
 }
 
+/// `cut` records left the front of the window: take their rows out of
+/// `filtered` and `expanded`, and move the others down. The number of
+/// filtered rows that went.
+fn cut_front(
+    filtered: &mut Vec<usize>,
+    expanded: &mut std::collections::HashSet<usize>,
+    cut: usize,
+) -> usize {
+    let rows = filtered.partition_point(|&i| i < cut);
+    filtered.drain(..rows);
+    for i in filtered.iter_mut() {
+        *i -= cut;
+    }
+    *expanded = expanded
+        .iter()
+        .filter_map(|p| p.checked_sub(rows))
+        .collect();
+    rows
+}
+
 fn compute_stats(records: &[Record], filtered: &[usize]) -> Stats {
     use std::collections::HashMap;
     let mut st = Stats {
@@ -1187,7 +1246,7 @@ fn compute_stats(records: &[Record], filtered: &[usize]) -> Stats {
 /// still receives records, and its badge has to climb.
 #[derive(Default)]
 struct AlertScan {
-    upto: usize,
+    upto: u64,
     unseen: usize,
     /// (rule, message shape) → when it last alerted.
     last: std::collections::HashMap<(usize, String), std::time::Instant>,
@@ -1324,11 +1383,14 @@ impl LogsTool {
             window_a: None,
             window_b: None,
             diff_open: false,
+            patterns: None,
             diff_threshold: 1,
             glyph_w: 0.0,
             glyph_at: 0.0,
             rows: Vec::new(),
             rows_upto: 0,
+            rows_cut: 0,
+            list_offset: 0.0,
             rows_collapse: false,
             expanded: std::collections::HashSet::new(),
             logs_dir,
@@ -1782,9 +1844,26 @@ impl LogsTool {
     /// from scratch after a chip change or a window drop.
     fn refilter(&mut self) {
         let sh = self.shared.lock();
+        // Records cut at the front move the others down; when some of
+        // those looked at are still there, what was made of them stays.
+        let cut = sh.dropped.wrapping_sub(self.filtered_dropped) as usize;
         let from_scratch = self.chips_seen != self.chips_version
-            || self.filtered_dropped != sh.dropped
-            || self.filtered_upto > sh.records.len();
+            || cut > self.filtered_upto
+            || self.filtered_upto - cut > sh.records.len();
+        if !from_scratch && cut > 0 {
+            let rows = cut_front(&mut self.filtered, &mut self.expanded, cut);
+            self.filtered_upto -= cut;
+            self.filtered_dropped = sh.dropped;
+            self.selected = self.selected.and_then(|i| i.checked_sub(cut));
+            self.seen_len = self.seen_len.saturating_sub(rows);
+            if self.rows_collapse {
+                self.rows_upto = usize::MAX;
+            } else {
+                self.rows.truncate(self.filtered.len());
+                self.rows_upto = self.rows.len();
+                self.rows_cut += rows;
+            }
+        }
         if from_scratch {
             self.filtered.clear();
             self.filtered_upto = 0;
@@ -2100,6 +2179,13 @@ impl LogsTool {
         } else {
             text.to_string()
         }
+    }
+}
+
+/// Home's Incident Timeline around `at`.
+fn timeline_at(at: chrono::DateTime<chrono::Utc>) -> Action {
+    Action::RunCommand {
+        id: format!("home.timeline:{}", at.to_rfc3339()),
     }
 }
 
@@ -2650,7 +2736,7 @@ impl Tool for LogsTool {
                 match found {
                     Some(pos) => {
                         self.scroll_to = Some(pos);
-                        self.selected = Some(pos);
+                        self.selected = self.filtered.get(pos).copied();
                         // Following would scroll straight back to the
                         // newest line and undo the jump.
                         self.state.follow = false;
@@ -2658,7 +2744,10 @@ impl Tool for LogsTool {
                     }
                     // The record has been filtered out or has aged out of
                     // the window; saying so beats silently doing nothing.
-                    None => false,
+                    None => {
+                        cx.toast(ToastLevel::Info, cx.services.t("logs-not-listed"));
+                        false
+                    }
                 }
             }
             OpenRequest::Text { mime, body } if mime == SPEC_MIME => {
@@ -2708,6 +2797,10 @@ impl Tool for LogsTool {
             c("logs.add_source", "Logs: Add Source…"),
             c("logs.merge", "Logs: Merge Saved Sources…"),
             c("logs.statistics", "Logs: Toggle Statistics"),
+            CommandDescriptor {
+                shortcut_action: Some("logs.patterns".into()),
+                ..c("logs.patterns", "Logs: Toggle Patterns")
+            },
             c("logs.paste", "Logs: Paste Text…"),
             c("logs.follow", "Logs: Toggle Follow"),
             c("logs.pause", "Logs: Pause / Resume"),
@@ -2720,6 +2813,7 @@ impl Tool for LogsTool {
             c("logs.save_investigation", "Logs: Save Investigation…"),
             c("logs.highlights", "Logs: Highlight Rules…"),
             c("logs.find_everywhere", "Logs: Find Everywhere"),
+            c("logs.timeline", "Logs: Open Timeline Here"),
             c("logs.clear_chips", "Logs: Clear Filters"),
             c("logs.load_older", "Logs: Load Older"),
             c("logs.open_kibana", "Logs: Open in Kibana"),
@@ -2750,6 +2844,16 @@ impl Tool for LogsTool {
                 }
                 true
             }
+            "logs.timeline" => {
+                let at = self
+                    .selected
+                    .and_then(|i| self.shared.lock().records.get(i)?.ts);
+                match at {
+                    Some(at) => cx.actions.push(timeline_at(at)),
+                    None => cx.toast(ToastLevel::Info, cx.services.t("logs-no-time")),
+                }
+                true
+            }
             "logs.highlights" => {
                 self.highlights_open = true;
                 true
@@ -2762,6 +2866,13 @@ impl Tool for LogsTool {
             }
             "logs.statistics" => {
                 self.stats_open = !self.stats_open;
+                true
+            }
+            "logs.patterns" => {
+                self.patterns = match self.patterns {
+                    Some(_) => None,
+                    None => Some(PatternPanel::default()),
+                };
                 true
             }
             "logs.save_investigation" => {
@@ -3436,6 +3547,18 @@ impl Tool for LogsTool {
             if hs_ui::toolbar::tab(
                 ui,
                 &theme,
+                self.patterns.is_some(),
+                ph::STACK,
+                &s.t("logs-patterns"),
+            )
+            .tip(s.t("logs-patterns-tip"))
+            .clicked()
+            {
+                self.run_command("logs.patterns", cx);
+            }
+            if hs_ui::toolbar::tab(
+                ui,
+                &theme,
                 self.state.collapse,
                 ph::ARROWS_IN_LINE_VERTICAL,
                 &s.t("logs-collapse"),
@@ -3573,7 +3696,11 @@ impl Tool for LogsTool {
         self.highlights_editor(ui, cx, &theme);
         self.find_everywhere_panel(ui, cx, &theme);
         self.diff_panel(ui, &s, &theme);
-        if self.state.detail_open && self.selected.is_some() {
+        self.patterns_panel(ui, &s, &theme);
+        // In a low window the list, a record's detail and Patterns do not all
+        // fit; the detail then waits until Patterns is closed.
+        let room = self.patterns.is_none() || ui.available_height() >= 240.0;
+        if self.state.detail_open && self.selected.is_some() && room {
             egui::Panel::bottom("logs-detail")
                 .default_size(200.0)
                 .size_range(100.0..=(ui.available_height() * 0.6).max(100.0))
@@ -4163,11 +4290,11 @@ impl LogsTool {
                                 .small()
                                 .color(theme.text_muted),
                         );
-                        ui.add(
+                        ui.add(hs_ui::scroll::Wheel(
                             egui::DragValue::new(&mut self.diff_threshold)
                                 .range(1..=10_000)
                                 .speed(0.25),
-                        );
+                        ));
                     });
                 });
                 if rows.is_empty() {
@@ -4242,6 +4369,236 @@ impl LogsTool {
         }
         if close {
             self.diff_open = false;
+        }
+    }
+
+    /// Read on where the Patterns panel's count left off, off this thread.
+    fn count_patterns(&self, p: &mut PatternPanel, s: &Services) {
+        let (epoch, read_upto) = {
+            let sh = self.shared.lock();
+            (sh.epoch, sh.read_upto())
+        };
+        let others = |c: &&Chip| !matches!(c.kind, ChipKind::Pattern(_));
+        let same = p.of.as_ref().is_some_and(|(shared, e, chips)| {
+            Arc::ptr_eq(shared, &self.shared)
+                && *e == epoch
+                && self.state.chips.iter().filter(others).eq(chips)
+        });
+        if !same {
+            p.stop();
+            p.stop = Default::default();
+            p.found = Default::default();
+            p.reader = None;
+            p.rows_of = None;
+            let chips = self.state.chips.iter().filter(others).cloned().collect();
+            p.of = Some((self.shared.clone(), epoch, chips));
+        }
+        let busy = p.reader.as_ref().is_some_and(|r| !r.is_finished());
+        if busy || p.found.lock().upto >= read_upto {
+            return;
+        }
+        let Some((shared, _, chips)) = p.of.clone() else {
+            return;
+        };
+        let (found, stop) = (p.found.clone(), p.stop.clone());
+        let (red, waker) = (self.redactor.clone(), s.runtime.waker());
+        p.reader = Some(s.runtime.spawn_blocking(move || {
+            let filter = Filter::compile(&chips);
+            crate::patterns::read(&shared, epoch, &filter, &red, &found, &stop, || {
+                waker.request_repaint();
+            });
+        }));
+    }
+
+    /// The Patterns panel's rows, made again when the count or what is
+    /// asked of it changed.
+    fn word_patterns(&self, p: &mut PatternPanel, s: &Services) {
+        let since = self.time_typed(&p.since);
+        let found = p.found.lock();
+        let of = (found.version, since, p.only_new, self.state.local_time);
+        if p.rows_of == Some(of) {
+            return;
+        }
+        p.rows_of = Some(of);
+        let is_new = |x: &crate::patterns::Pattern| match (since, x.first) {
+            (Some(since), Some(first)) => first >= since,
+            _ => false,
+        };
+        p.new = found.list.iter().filter(|x| is_new(x)).count();
+        let only_new = p.only_new && since.is_some();
+        let mut shown: Vec<_> = found
+            .list
+            .iter()
+            .filter(|x| !only_new || is_new(x))
+            .collect();
+        shown.sort_by(|a, b| {
+            (b.level, b.count)
+                .cmp(&(a.level, a.count))
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        let time = |t: Option<chrono::DateTime<chrono::Utc>>| match t {
+            Some(t) if self.state.local_time => t
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+            Some(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),
+            None => String::new(),
+        };
+        let new = s.t("logs-patterns-new");
+        p.rows = shown
+            .iter()
+            .map(|x| {
+                vec![
+                    x.count.to_string(),
+                    x.level.map(|l| l.label().to_string()).unwrap_or_default(),
+                    if is_new(x) {
+                        new.clone()
+                    } else {
+                        String::new()
+                    },
+                    time(x.first),
+                    time(x.last),
+                    x.key.clone(),
+                ]
+            })
+            .collect();
+        p.facts = shown
+            .iter()
+            .map(|x| (x.key.clone(), x.level, is_new(x)))
+            .collect();
+    }
+
+    /// One row for every kind of message (docs/tools/logs.md §23).
+    fn patterns_panel(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+        let Some(mut p) = self.patterns.take() else {
+            return;
+        };
+        self.count_patterns(&mut p, s);
+        self.word_patterns(&mut p, s);
+        let selected_time = self
+            .selected
+            .and_then(|i| self.shared.lock().records.get(i)?.ts);
+        let on = self.state.chips.iter().find_map(|c| match &c.kind {
+            ChipKind::Pattern(k) if !c.negate => Some(k.clone()),
+            _ => None,
+        });
+        let (mut close, mut pick) = (false, None);
+        egui::Panel::bottom("logs-patterns")
+            .default_size(260.0)
+            .size_range(140.0..=(ui.available_height() * 0.7).max(140.0))
+            .resizable(true)
+            .show(ui, |ui| {
+                ui.add_space(form::PANE_GAP);
+                form::centred_row_wrapped(ui, |ui| {
+                    ui.label(egui::RichText::new(s.t("logs-patterns")).strong());
+                    hs_ui::toolbar::label(ui, s.t("logs-patterns-since"));
+                    ui.add(
+                        form::line_edit(&mut p.since)
+                            .hint_text(s.t("logs-patterns-since-hint"))
+                            .desired_width(190.0),
+                    )
+                    .tip(s.t("logs-jump-hint"));
+                    let take = ui
+                        .add_enabled(selected_time.is_some(), |ui: &mut egui::Ui| {
+                            form::button(ui, theme, ph::CLOCK, &s.t("logs-patterns-from-record"))
+                        })
+                        .tip_disabled(s.t("logs-patterns-from-record-off"));
+                    if let Some(t) = selected_time.filter(|_| take.clicked()) {
+                        p.since = t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                    }
+                    let since = self.time_typed(&p.since).is_some();
+                    ui.add_enabled(
+                        since,
+                        egui::Checkbox::new(&mut p.only_new, s.t("logs-patterns-only-new")),
+                    )
+                    .tip_disabled(s.t("logs-patterns-only-new-off"));
+                    if form::button(ui, theme, ph::X, &s.t("close")).clicked() {
+                        close = true;
+                    }
+                });
+                ui.add_space(form::ROW_GAP);
+                let (all, left_out) = {
+                    let f = p.found.lock();
+                    (f.list.len(), f.left_out)
+                };
+                let reading = p.reader.as_ref().is_some_and(|r| !r.is_finished());
+                ui.horizontal_wrapped(|ui| {
+                    if reading {
+                        ui.spinner();
+                    }
+                    let mut line = s
+                        .i18n
+                        .t_args("logs-patterns-count", &[("count", &all.to_string())]);
+                    if self.time_typed(&p.since).is_some() {
+                        line.push_str(" · ");
+                        line.push_str(
+                            &s.i18n
+                                .t_args("logs-patterns-new-count", &[("n", &p.new.to_string())]),
+                        );
+                    } else if !p.since.trim().is_empty() {
+                        line.push_str(" · ");
+                        line.push_str(&s.t("logs-patterns-since-bad"));
+                    }
+                    if left_out > 0 {
+                        line.push_str(" · ");
+                        line.push_str(
+                            &s.i18n
+                                .t_args("logs-patterns-left-out", &[("n", &left_out.to_string())]),
+                        );
+                    }
+                    ui.label(egui::RichText::new(line).color(theme.text_muted));
+                });
+                ui.add_space(form::PANE_GAP);
+                // The others take 540; the message has what is left.
+                let wide = (ui.available_width() - 620.0).max(420.0);
+                let columns = [
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-col-count"), 80.0).numeric(),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-col-level"), 80.0),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-new"), 60.0),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-first"), 160.0),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-last"), 160.0),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-pattern"), wide),
+                ];
+                p.table.selected = on
+                    .as_ref()
+                    .and_then(|k| p.facts.iter().position(|(key, ..)| key == k));
+                let copy = s.t("table-copy-row");
+                let empty = s.t(if p.only_new && self.time_typed(&p.since).is_some() {
+                    "logs-patterns-none-new"
+                } else {
+                    "logs-patterns-none"
+                });
+                let table = hs_ui::table::DataTable {
+                    theme,
+                    columns: &columns,
+                    rows: &p.rows,
+                    row_height: hs_ui::table::row_height(),
+                    show_filter: false,
+                    copy_row_label: &copy,
+                    built_in_menu: true,
+                    row_icons: None,
+                    empty_hint: (!reading).then_some(empty.as_str()),
+                };
+                let facts = &p.facts;
+                let colour = |row: usize, col: usize| match (col, facts.get(row)?) {
+                    (1, (_, Some(l), _)) => Some(level_colour(theme, *l)),
+                    (2, (_, _, true)) => Some(theme.warning),
+                    _ => None,
+                };
+                let r = table.show_coloured(ui, &mut p.table, &colour);
+                pick = r.clicked.and_then(|i| facts.get(i)).map(|f| f.0.clone());
+            });
+        if let Some(key) = pick {
+            self.state
+                .chips
+                .retain(|c| !matches!(c.kind, ChipKind::Pattern(_)));
+            if on.as_ref() != Some(&key) {
+                self.state.chips.push(Chip::new(ChipKind::Pattern(key)));
+            }
+            self.chips_changed();
+        }
+        if !close {
+            self.patterns = Some(p);
         }
     }
 
@@ -4490,8 +4847,7 @@ impl LogsTool {
     /// for: a field named like a correlation id, or a selected run of
     /// text that looks like one.
     fn id_token(&self) -> Option<String> {
-        let pos = self.selected?;
-        let i = *self.filtered.get(pos)?;
+        let i = self.selected?;
         let sh = self.shared.lock();
         let r = sh.records.get(i)?;
         // A named field first: it says what it is, so no guessing.
@@ -4734,11 +5090,11 @@ impl LogsTool {
                                 // control that moves is harder to find.
                                 ui.add_enabled_ui(h.report, |ui| {
                                     changed |= ui
-                                        .add(
+                                        .add(hs_ui::scroll::Wheel(
                                             egui::DragValue::new(&mut h.cooldown_secs)
                                                 .range(0..=3600)
                                                 .suffix("s"),
-                                        )
+                                        ))
                                         .tip(s.t("logs-highlight-cooldown-tip"))
                                         .changed();
                                 });
@@ -4775,7 +5131,7 @@ impl LogsTool {
             self.highlights = Highlights::compile(&self.state.highlights);
             // A rule that has just been turned on must not post the
             // whole backlog at once.
-            self.reported_upto = self.shared.lock().records.len();
+            self.reported_upto = self.shared.lock().read_upto();
         }
         if close {
             self.highlights_open = false;
@@ -4878,11 +5234,11 @@ impl LogsTool {
     fn scan_alerts(&self) {
         let mut a = self.alerts.lock();
         if !self.highlights.any_alerting() {
-            a.upto = self.shared.lock().records.len();
+            a.upto = self.shared.lock().read_upto();
             return;
         }
         let sh = self.shared.lock();
-        let from = a.upto.min(sh.records.len());
+        let from = sh.unread_from(a.upto);
         let now = std::time::Instant::now();
         for r in &sh.records[from..] {
             let Some((rule, cooldown)) = self.highlights.alerts(r) else {
@@ -4915,14 +5271,14 @@ impl LogsTool {
                 a.toasts.remove(0);
             }
         }
-        a.upto = sh.records.len();
+        a.upto = sh.read_upto();
     }
 
     fn report_problems(&mut self, s: &Services) {
         if !self.highlights.any_reporting() {
             // Keep the mark level with the window, or turning a rule on
             // later would post the whole backlog at once.
-            self.reported_upto = self.shared.lock().records.len();
+            self.reported_upto = self.shared.lock().read_upto();
             return;
         }
         let Some(spec) = &self.state.spec else { return };
@@ -4937,13 +5293,13 @@ impl LogsTool {
         let mut pending: Vec<(crate::parse::Record, u32)> = Vec::new();
         {
             let sh = self.shared.lock();
-            let from = self.reported_upto.min(sh.records.len());
+            let from = sh.unread_from(self.reported_upto);
             for r in &sh.records[from..] {
                 if let Some(cooldown) = self.highlights.reports(r) {
                     pending.push((r.clone(), cooldown));
                 }
             }
-            self.reported_upto = sh.records.len();
+            self.reported_upto = sh.read_upto();
         }
         for (r, cooldown) in pending {
             // Redacted on the way out, like everything else that leaves
@@ -5590,24 +5946,32 @@ impl LogsTool {
         if let Some(pos) = self.scroll_to.take() {
             let y = pos as f32 * pitch;
             area = area.vertical_scroll_offset((y - 60.0).max(0.0));
+        } else if self.rows_cut > 0 && !stick {
+            let y = self.list_offset - self.rows_cut as f32 * pitch;
+            area = area.vertical_scroll_offset(y.max(0.0));
         }
+        self.rows_cut = 0;
         // One entry per drawn row: the filtered position it shows, and
         // how many records it stands for (1 unless a run is folded).
-        let view: Vec<(usize, usize)> = self
-            .rows
-            .iter()
-            .flat_map(|row| match row {
-                crate::shape::Row::One(p) => vec![(*p, 1usize)],
-                crate::shape::Row::Run { first, count, span } => {
-                    if self.expanded.contains(&span.0) {
-                        (span.0..=span.1).map(|p| (p, 1usize)).collect()
-                    } else {
-                        vec![(*first, *count)]
+        // With nothing folded a row is its own position, and no list of
+        // two hundred thousand of them is made on each frame.
+        let mut view: Vec<(usize, usize)> = Vec::new();
+        if self.rows_collapse {
+            for row in &self.rows {
+                match row {
+                    crate::shape::Row::One(p) => view.push((*p, 1)),
+                    crate::shape::Row::Run { first, count, span } => {
+                        if self.expanded.contains(&span.0) {
+                            view.extend((span.0..=span.1).map(|p| (p, 1)));
+                        } else {
+                            view.push((*first, *count));
+                        }
                     }
                 }
-            })
-            .collect();
-        let n = view.len();
+            }
+        }
+        let folded = self.rows_collapse;
+        let n = if folded { view.len() } else { self.rows.len() };
         let mut clicked: Option<usize> = None;
         let mut toggle_run: Option<usize> = None;
         let find_hit: Option<usize> = self
@@ -5622,8 +5986,13 @@ impl LogsTool {
             // Column widths: line, time, level, pinned fields.
             let mono = egui::FontId::monospace(12.5);
             for row_i in range {
-                let Some(&(pos, run)) = view.get(row_i) else {
-                    continue;
+                let (pos, run) = if folded {
+                    let Some(&at) = view.get(row_i) else {
+                        continue;
+                    };
+                    at
+                } else {
+                    (row_i, 1)
                 };
                 let Some(&idx) = self.filtered.get(pos) else {
                     continue;
@@ -5781,6 +6150,7 @@ impl LogsTool {
             }
         });
         // At the bottom when the last row is within the viewport.
+        self.list_offset = out.state.offset.y;
         let content_h = n as f32 * pitch;
         self.at_bottom = out.state.offset.y + out.inner_rect.height() >= content_h - pitch * 2.0;
         if self.at_bottom && !self.paused {
@@ -5866,6 +6236,18 @@ impl LogsTool {
             .clicked()
             {
                 self.toggle_bookmark();
+            }
+            if let Some(at) = rec.ts
+                && ui
+                    .small_button(format!(
+                        "{} {}",
+                        ph::CLOCK_COUNTER_CLOCKWISE,
+                        s.t("logs-timeline")
+                    ))
+                    .tip(s.t("logs-timeline-tip"))
+                    .clicked()
+            {
+                cx.actions.push(timeline_at(at));
             }
             if let Some(c) = PATH_LINE.captures(&rec.raw)
                 && ui
@@ -6112,7 +6494,9 @@ impl LogsTool {
                                 form::text_field(ui, &mut a.path, "/var/log/app/app.log");
                                 ui.end_row();
                                 form::label(ui, &s.t("logs-tail-lines"));
-                                ui.add(egui::DragValue::new(&mut a.tail_lines).range(0..=100_000));
+                                ui.add(hs_ui::scroll::Wheel(
+                                    egui::DragValue::new(&mut a.tail_lines).range(0..=100_000),
+                                ));
                                 ui.end_row();
                             } else {
                                 form::label(ui, &s.t("logs-command"));
@@ -6176,7 +6560,9 @@ impl LogsTool {
                             form::text_field(ui, &mut a.unit, "nginx.service");
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(0..=100_000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut a.tail_lines).range(0..=100_000),
+                            ));
                             ui.end_row();
                         }
                         7 => {
@@ -6279,15 +6665,17 @@ impl LogsTool {
                             form::label(ui, &s.t("logs-follow"));
                             hs_ui::form::centred_row(ui, |ui| {
                                 ui.checkbox(&mut a.follow, "");
-                                ui.add(
+                                ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut a.follow_secs)
                                         .range(1..=30)
                                         .suffix(" s"),
-                                );
+                                ));
                             });
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(1..=5000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut a.tail_lines).range(1..=5000),
+                            ));
                             ui.end_row();
                         }
                         8 => {
@@ -6310,15 +6698,17 @@ impl LogsTool {
                             form::label(ui, &s.t("logs-follow"));
                             hs_ui::form::centred_row(ui, |ui| {
                                 ui.checkbox(&mut a.follow, "");
-                                ui.add(
+                                ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut a.follow_secs)
                                         .range(1..=30)
                                         .suffix(" s"),
-                                );
+                                ));
                             });
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(1..=100_000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut a.tail_lines).range(1..=100_000),
+                            ));
                             ui.end_row();
                             form::row_hint(ui, theme, &s.t("logs-http-lines-hint"));
                             let (busy, answer) = {
@@ -6444,18 +6834,18 @@ impl LogsTool {
                             form::label(ui, &s.t("logs-follow"));
                             hs_ui::form::centred_row(ui, |ui| {
                                 ui.checkbox(&mut a.follow, "");
-                                ui.add(
+                                ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut a.follow_secs)
                                         .range(1..=30)
                                         .suffix(" s"),
-                                );
+                                ));
                             });
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(
+                            ui.add(hs_ui::scroll::Wheel(
                                 egui::DragValue::new(&mut a.tail_lines)
                                     .range(1..=crate::elastic::MAX_LINES),
-                            );
+                            ));
                             ui.end_row();
                             form::row_hint(ui, theme, &s.t("logs-elastic-lines-hint"));
                             if edited {
@@ -6501,7 +6891,9 @@ impl LogsTool {
                             form::pick_field(ui, theme, &mut a.log_name, &channels, "Application");
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(0..=100_000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut a.tail_lines).range(0..=100_000),
+                            ));
                             ui.end_row();
                         }
                         _ => {}
@@ -7087,25 +7479,7 @@ impl LogsTool {
     /// the view's time zone), or a full timestamp. Binary search over the
     /// parsed timestamps, which are in order for any real log.
     fn position_for_time(&self, text: &str) -> Option<usize> {
-        let text = text.trim();
-        let target = crate::parse::parse_timestamp(text).or_else(|| {
-            let t = chrono::NaiveTime::parse_from_str(text, "%H:%M:%S")
-                .or_else(|_| chrono::NaiveTime::parse_from_str(text, "%H:%M"))
-                .ok()?;
-            let today = if self.state.local_time {
-                chrono::Local::now().date_naive()
-            } else {
-                chrono::Utc::now().date_naive()
-            };
-            let naive = today.and_time(t);
-            Some(if self.state.local_time {
-                chrono::TimeZone::from_local_datetime(&chrono::Local, &naive)
-                    .single()?
-                    .with_timezone(&chrono::Utc)
-            } else {
-                chrono::TimeZone::from_utc_datetime(&chrono::Utc, &naive)
-            })
-        })?;
+        let target = self.time_typed(text)?;
         let sh = self.shared.lock();
         let timed: Vec<(usize, chrono::DateTime<chrono::Utc>)> = self
             .filtered
@@ -7118,6 +7492,48 @@ impl LogsTool {
         }
         let at = timed.partition_point(|(_, t)| *t < target);
         timed.get(at).or(timed.last()).map(|(pos, _)| *pos)
+    }
+
+    /// A time as typed, on the clock the list shows.
+    fn time_typed(&self, text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        time_typed(text, self.state.local_time)
+    }
+}
+
+/// A time as typed: `HH:MM[:SS]` today, a date and time as the list writes
+/// them, both on the clock shown (`local`, else UTC), or a timestamp that
+/// names its own zone.
+fn time_typed(text: &str, local: bool) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::{Local, NaiveDateTime, NaiveTime, TimeZone, Utc};
+    let text = text.trim();
+    let full = [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+    ]
+    .iter()
+    .find_map(|f| NaiveDateTime::parse_from_str(text, f).ok());
+    let naive = full.or_else(|| {
+        let t = NaiveTime::parse_from_str(text, "%H:%M:%S")
+            .or_else(|_| NaiveTime::parse_from_str(text, "%H:%M"))
+            .ok()?;
+        let today = if local {
+            Local::now().date_naive()
+        } else {
+            Utc::now().date_naive()
+        };
+        Some(today.and_time(t))
+    });
+    match naive {
+        Some(n) if local => Some(
+            Local
+                .from_local_datetime(&n)
+                .earliest()?
+                .with_timezone(&Utc),
+        ),
+        Some(n) => Some(Utc.from_utc_datetime(&n)),
+        None => crate::parse::parse_timestamp(text),
     }
 }
 
@@ -7132,6 +7548,42 @@ fn opens_in_new_tab(is_home: bool, has_source: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_time_is_on_the_clock_the_list_shows() {
+        let utc = |t: &str| crate::parse::parse_timestamp(t);
+        for t in [
+            "2026-12-30 09:05",
+            "2026-12-30 09:05:00",
+            "2026-12-30T09:05",
+        ] {
+            assert_eq!(time_typed(t, false), utc("2026-12-30T09:05:00Z"), "{t}");
+            let shown = time_typed(t, true).unwrap().with_timezone(&chrono::Local);
+            assert_eq!(
+                shown.format("%Y-%m-%d %H:%M").to_string(),
+                "2026-12-30 09:05"
+            );
+        }
+        for local in [true, false] {
+            let zoned = time_typed("2026-12-30T09:05:00+02:00", local);
+            assert_eq!(zoned, utc("2026-12-30T07:05:00Z"));
+            assert!(time_typed("09:05", local).is_some());
+            assert!(time_typed("yesterday", local).is_none());
+        }
+    }
+
+    /// BUG-0213: the rows follow what the window cut, rather than being
+    /// made again from every record.
+    #[test]
+    fn the_filter_and_the_open_rows_follow_a_cut() {
+        let mut filtered = vec![1, 4, 5, 9];
+        let mut expanded = std::collections::HashSet::from([0, 2]);
+        assert_eq!(cut_front(&mut filtered, &mut expanded, 5), 2);
+        assert_eq!(filtered, [0, 4]);
+        assert_eq!(expanded, std::collections::HashSet::from([0]));
+        assert_eq!(cut_front(&mut filtered, &mut expanded, 0), 0);
+        assert_eq!(filtered, [0, 4]);
+    }
 
     /// BUG-0162: Save Filtered writes no file in the frame that takes the
     /// dialog's answer; the write is on the blocking pool.

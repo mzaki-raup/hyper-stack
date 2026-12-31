@@ -188,7 +188,7 @@ image types, PDF via text extraction (`pdf-extract`).
 Body views: pretty (JSON/XML/HTML/YAML with folding, search, JSONPath filter
 box), raw, preview (sanitised HTML text rendering, no scripts), as table (when
 the JSON is an array of flat objects), diff against the previous response of
-the same request (P1).
+the same request or a saved example (see the 2026-12-29 addendum).
 
 ## 6. Variables and environments
 
@@ -1061,3 +1061,91 @@ extension picks the format: `.json`, else YAML. The document is OpenAPI
 - An exported collection comes back with the same requests. What changes:
   the base variable is called `baseUrl`, a nested folder is one folder
   named by its path, and what the table above leaves out.
+
+## Addendum (2026-12-29): what is typed under Auth is kept in the vault (BUG-0205)
+
+The secret fields of Auth - password, token, the API key's value, client
+secret, AWS secret key and session token - were written as typed into the
+collection's file, `history.jsonl` and `layout.json`, against docs/05.
+
+- **Save** moves each typed secret into the vault (`Collection::seal`) and
+  the file keeps `secret:<ulid>`. One value used by several requests of a
+  save is one entry, labelled `API: <name>`. The field then says *Kept in
+  the vault*, with **Replace** to type another. A `{{variable}}` is left as
+  it is, and is shown unmasked.
+- **With the vault locked** a save that would add a typed secret to the
+  file is refused with the reason. One that adds none (a rename in a file
+  from before) goes through.
+- **Send** works with a typed secret that is not saved. The history entry,
+  its URL and a restored draft never hold it: an unsaved request asks for
+  it again after a restart.
+- **Older files** are cleaned the first time the collection is saved with
+  the vault open; older history entries at the next send. A toast says how
+  many secrets moved. A file already committed to Git keeps them in its
+  history: those secrets should be changed.
+- **A reference is never sent.** With the vault locked, or with an entry it
+  does not have (a colleague's file), the send stops with a sentence.
+  `secret:<ulid>` itself went out before.
+- **A Postman export** leaves these fields empty, unless they hold a
+  variable.
+- A secret typed anywhere else - a header, a parameter, the body - is still
+  saved as text: use a secret variable there.
+
+## Addendum (2026-12-29): compare a response (FEAT-0238)
+
+A sixth response tab, **Compare**, puts the response beside another:
+
+- **Compare With** offers *Previous Response* - the one this tab's request
+  had before - and every saved example of the request.
+- The status, the headers and the body are compared. A JSON body is
+  compared by path, so the order of keys is no difference and an item put
+  at the front of a list is one difference, not a shift of all after it;
+  any other body is compared by line.
+- Each difference is a row (Changed, Added or Removed; the field or line;
+  both values), at most 5,000, with the clicked row's values whole under
+  the table. A body over 4 MiB is only said to differ.
+- The previous response is kept in memory with the tab and goes with it,
+  or when the tab opens another request. Nothing is written to disk.
+- An example holds its secrets masked, so the response is masked the same
+  way before the two are compared: a masked value is no difference. What
+  is shown goes through the log redactor.
+- The work runs off the UI thread. `api.compare_response`
+  (Ctrl+Alt+Shift+U) opens the tab.
+
+The comparison is `hs_core::fielddiff` and the table `hs_ui::diffview`,
+which NoSQL and Email use too.
+
+## Addendum (2026-12-29): copy a request as code (FEAT-0239)
+
+**More → Copy as Code** writes the request as a program for **Java** (its
+own `HttpClient`), **JavaScript** (`fetch`), **Python** (`requests`) or
+**Go** (`net/http`). It is made from the same prepared request as Copy as
+curl: variables filled in, cookies left to the program.
+
+- As with curl, a credential of the request is in what is copied. It goes
+  to the clipboard only.
+- What the generator cannot write as a program is said in a comment at
+  its head: OAuth 2.0 and AWS signatures are made for one sending, and a
+  file is read from the path given in the request.
+- Headers the client sets itself (`Content-Length`, `Connection`,
+  `Expect`, `Upgrade`, `Transfer-Encoding`) are left out.
+- gRPC and WebSocket requests are not HTTP calls, and say so.
+- A body over 65,535 bytes does not compile in Java, whose string
+  constants end there.
+- `api.copy_code` (Ctrl+Alt+Shift+Q) repeats the language used last.
+
+## Addendum (2026-12-31): a deleted request takes its secrets with it (BUG-0231)
+
+- Deleting a request, a folder or a collection used to remove it from its
+  file and leave the vault entries its Auth had saved, for good.
+- While the delete can be undone (FEAT-0262) the entries stay: Undo puts
+  back an item whose references still resolve.
+- When the Undo is over, each entry the deleted item named is deleted
+  from the vault, unless a request, folder or collection of the
+  workspace still names it (a duplicated request shares its original's
+  entry) or another deleted item that can still be undone does.
+- With the vault locked nothing is deleted then; it is done after the
+  next delete once the vault is unlocked. Leaving the app inside the
+  Undo time, or with the vault still locked, leaves the entries.
+- It is done off the UI thread. Changing or clearing an Auth field still
+  leaves its old entry in the vault; that is not part of this fix.

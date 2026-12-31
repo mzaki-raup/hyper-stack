@@ -128,6 +128,10 @@ pub enum Cmd {
     Open {
         key: String,
     },
+    /// The open key's header and first page again, for its watch.
+    Watch {
+        key: String,
+    },
     /// Another page of the open key.
     More {
         key: String,
@@ -195,6 +199,9 @@ pub enum Cmd {
     },
 }
 
+/// What a watched key's read brought, by the key it was of.
+pub type Watched = (String, Result<(KeyInfo, ValuePage), String>);
+
 /// What the UI reads each frame.
 #[derive(Default)]
 pub struct Shared {
@@ -202,10 +209,16 @@ pub struct Shared {
     pub tree: KeyTree,
     /// The scan is still walking the keyspace.
     pub scanning: bool,
+    /// The scan stopped at [`MAX_KEYS`]; there are more.
+    pub capped: bool,
+    /// The tab is gone, or connected again: whatever still runs for it ends
+    /// (BUG-0215).
+    pub closed: bool,
     /// Keys seen by the scan so far, including those a filter hid.
     pub scanned: u64,
     pub open_key: Option<KeyInfo>,
     pub page: Option<ValuePage>,
+    pub watched: Option<Watched>,
     /// Pages loaded after the first, appended to `page`.
     pub loading_page: bool,
     pub console: Vec<Entry>,
@@ -217,6 +230,9 @@ pub struct Shared {
     /// A prefix count the dialog is waiting for: (pattern, keys, capped).
     pub prefix_count: Option<(String, Vec<String>, bool)>,
     pub busy: bool,
+    /// The tab's guard as it is now, set on every frame: a write that waited
+    /// in the queue is asked about again when its turn comes (BUG-0212).
+    pub read_only: bool,
     // ---- depth programme, phase A ----
     /// The last five minutes of INFO readings, newest last.
     pub samples: std::collections::VecDeque<Sample>,
@@ -254,6 +270,10 @@ impl Shared {
     }
 }
 
+/// How many keys the tree holds before a scan stops: a filter finds the
+/// rest, and a keyspace of millions does not fill this machine's memory.
+pub const MAX_KEYS: usize = 200_000;
+
 /// Set while a scan should keep going; cleared to stop it.
 pub type ScanFlag = Arc<AtomicBool>;
 
@@ -264,6 +284,7 @@ pub fn spawn(
     config: impl std::future::Future<Output = Result<ConnectConfig, String>> + Send + 'static,
     shared: Arc<Mutex<Shared>>,
     delimiter: String,
+    audit: hs_core::audit::Scope,
 ) -> (mpsc::Sender<Cmd>, ScanFlag) {
     let (tx, mut rx) = mpsc::channel::<Cmd>(16);
     let scanning: ScanFlag = Arc::new(AtomicBool::new(false));
@@ -292,7 +313,16 @@ pub fn spawn(
         shared.lock().keyspace = keyspace;
         waker.request_repaint();
         while let Some(cmd) = rx.recv().await {
-            serve(cmd, &mut session, &shared, &waker, &flag).await;
+            // What was asked for before the tab closed is still in the
+            // queue.
+            if shared.lock().closed {
+                return;
+            }
+            if refused(&cmd, &shared, &audit) {
+                waker.request_repaint();
+                continue;
+            }
+            serve(cmd, &mut session, &shared, &waker, &flag, &audit).await;
             shared.lock().busy = false;
             waker.request_repaint();
         }
@@ -305,25 +335,135 @@ fn set_failed(shared: &Arc<Mutex<Shared>>, waker: &Arc<dyn UiWaker>, e: String) 
     waker.request_repaint();
 }
 
+/// A write as the audit log keeps it: the key and what was done to it,
+/// never a value.
+pub(crate) struct Noting {
+    pub verb: String,
+    pub target: String,
+    pub detail: String,
+}
+
+/// What `cmd` writes; `None` for a read.
+pub(crate) fn written(cmd: &Cmd) -> Option<Noting> {
+    let one = |verb: &str, target: &str, detail: String| {
+        Some(Noting {
+            verb: verb.to_string(),
+            target: target.to_string(),
+            detail,
+        })
+    };
+    // The first keys by name; a bulk can hold ten thousand.
+    let some = |keys: &[String]| {
+        let shown = keys.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+        if keys.len() > 5 {
+            format!("{shown} …")
+        } else {
+            shown
+        }
+    };
+    match cmd {
+        Cmd::Run(w) => {
+            let (verb, detail) = match w {
+                Write::SetString { .. } => ("set", String::new()),
+                Write::HashSet { field, .. } => ("hset", field.clone()),
+                Write::HashDelete { field, .. } => ("hdel", field.clone()),
+                Write::ListSet { index, .. } => ("lset", index.to_string()),
+                Write::ListPush { front: true, .. } => ("lpush", String::new()),
+                Write::ListPush { .. } => ("rpush", String::new()),
+                Write::ListRemove { .. } => ("lrem", String::new()),
+                Write::SetAdd { .. } => ("sadd", String::new()),
+                Write::SetRemove { .. } => ("srem", String::new()),
+                Write::ZSetAdd { .. } => ("zadd", String::new()),
+                Write::ZSetRemove { .. } => ("zrem", String::new()),
+                Write::StreamDelete { id, .. } => ("xdel", id.clone()),
+                Write::Rename { to, .. } => ("rename", format!("to {to}")),
+                Write::Ttl { ms: Some(ms), .. } => ("pexpire", format!("{ms} ms")),
+                Write::Ttl { ms: None, .. } => ("persist", String::new()),
+            };
+            one(verb, w.key(), detail)
+        }
+        Cmd::Delete { keys } => one("delete", &some(keys), format!("{} keys", keys.len())),
+        Cmd::Bulk {
+            action,
+            keys,
+            pattern,
+            arg,
+        } => {
+            let arg = match action {
+                BulkAction::Expire => format!(", {} s", arg.trim()),
+                BulkAction::RenamePrefix => format!(", to {}", arg.trim()),
+                BulkAction::Delete | BulkAction::Persist => String::new(),
+            };
+            let verb = format!("bulk {}", action.verb());
+            one(&verb, pattern, format!("{} keys{arg}", keys.len()))
+        }
+        Cmd::KillClient { id } => one("client kill", id, String::new()),
+        Cmd::Publish { channel, .. } => one("publish", channel, String::new()),
+        Cmd::Console { args, .. } if console::classify(args).writes() => {
+            let (verb, target) = console::named(args);
+            let detail = match args.len().saturating_sub(1) {
+                0 => String::new(),
+                1 => "1 argument".into(),
+                n => format!("{n} arguments"),
+            };
+            one(&verb, &target, detail)
+        }
+        _ => None,
+    }
+}
+
+/// Refuse a write while the tab is read-only, and say so.
+fn refused(cmd: &Cmd, shared: &Arc<Mutex<Shared>>, audit: &hs_core::audit::Scope) -> bool {
+    const WHY: &str = "this connection is read-only";
+    let mut sh = shared.lock();
+    let Some(w) = written(cmd).filter(|_| sh.read_only) else {
+        return false;
+    };
+    audit.refused(&w.verb, &w.target, &w.detail, WHY);
+    sh.busy = false;
+    sh.fail(&w.verb, &Error::msg(WHY));
+    true
+}
+
+/// A command's write, waiting for its answer.
+struct Noted<'a> {
+    audit: &'a hs_core::audit::Scope,
+    what: Option<Noting>,
+}
+
+impl Noted<'_> {
+    fn done<T, E: std::fmt::Display>(&self, r: &Result<T, E>) {
+        if let Some(w) = &self.what {
+            self.audit.done(&w.verb, &w.target, &w.detail, r);
+        }
+    }
+}
+
 async fn serve(
     cmd: Cmd,
     session: &mut Session,
     shared: &Arc<Mutex<Shared>>,
     waker: &Arc<dyn UiWaker>,
     flag: &ScanFlag,
+    audit: &hs_core::audit::Scope,
 ) {
+    let noted = Noted {
+        audit,
+        what: written(&cmd),
+    };
     match cmd {
         Cmd::Scan { pattern } => {
             {
                 let mut sh = shared.lock();
                 sh.tree.clear();
                 sh.scanned = 0;
+                sh.capped = false;
                 sh.scanning = true;
             }
             flag.store(true, Ordering::Relaxed);
             let mut cursor = 0u64;
             loop {
-                if !flag.load(Ordering::Relaxed) {
+                if !flag.load(Ordering::Relaxed) || shared.lock().closed {
                     break;
                 }
                 let page = match session.scan(cursor, &pattern, SCAN_COUNT).await {
@@ -341,6 +481,10 @@ async fn serve(
                         sh.tree.insert(k, types.get(i).cloned());
                     }
                     sh.scanned += page.keys.len() as u64;
+                    if sh.tree.len() >= MAX_KEYS && cursor != 0 {
+                        sh.capped = true;
+                        break;
+                    }
                 }
                 waker.request_repaint();
                 if cursor == 0 {
@@ -373,6 +517,16 @@ async fn serve(
                 sh.fail("read", &e);
             }
         },
+        Cmd::Watch { key } => {
+            let read = async {
+                let info = session.key_info(&key).await?;
+                let kind = info.kind.clone().unwrap_or(KeyType::None);
+                let page = session.read(&key, &kind, 0, 0, false).await?;
+                Ok::<_, Error>((info, page))
+            };
+            let read = read.await.map_err(|e| e.to_string());
+            shared.lock().watched = Some((key, read));
+        }
         Cmd::More {
             key,
             kind,
@@ -396,6 +550,7 @@ async fn serve(
         Cmd::Run(w) => {
             let key = w.key().to_string();
             let r = apply(session, &w).await;
+            noted.done(&r);
             // The guard is dropped before the next await: a parking_lot
             // guard is not Send, and the task must be.
             {
@@ -415,20 +570,24 @@ async fn serve(
                 }
             }
         }
-        Cmd::Delete { keys } => match session.delete(&keys).await {
-            Ok(n) => {
-                let mut sh = shared.lock();
-                for k in &keys {
-                    sh.tree.remove(k);
+        Cmd::Delete { keys } => {
+            let r = session.delete(&keys).await;
+            noted.done(&r);
+            match r {
+                Ok(n) => {
+                    let mut sh = shared.lock();
+                    for k in &keys {
+                        sh.tree.remove(k);
+                    }
+                    if sh.open_key.as_ref().is_some_and(|i| keys.contains(&i.key)) {
+                        sh.open_key = None;
+                        sh.page = None;
+                    }
+                    sh.say(true, format!("{n} deleted"));
                 }
-                if sh.open_key.as_ref().is_some_and(|i| keys.contains(&i.key)) {
-                    sh.open_key = None;
-                    sh.page = None;
-                }
-                sh.say(true, format!("{n} deleted"));
+                Err(e) => shared.lock().fail("delete", &e),
             }
-            Err(e) => shared.lock().fail("delete", &e),
-        },
+        }
         Cmd::CountPrefix { pattern } => match session.count_prefix(&pattern, 10_000).await {
             Ok((keys, capped)) => {
                 shared.lock().prefix_count = Some((pattern, keys, capped));
@@ -438,6 +597,7 @@ async fn serve(
         Cmd::Console { line, args } => {
             let start = std::time::Instant::now();
             let r = session.command(&args).await;
+            noted.done(&r);
             let elapsed_ms = start.elapsed().as_millis();
             let entry = match r {
                 Ok(v) => Entry {
@@ -492,7 +652,9 @@ async fn serve(
             Err(e) => shared.lock().fail("client list", &e),
         },
         Cmd::KillClient { id } => {
-            match session.client_kill(&id).await {
+            let r = session.client_kill(&id).await;
+            noted.done(&r);
+            match r {
                 Ok(()) => shared.lock().say(true, format!("client {id} closed")),
                 Err(e) => shared.lock().fail("client kill", &e),
             }
@@ -516,7 +678,7 @@ async fn serve(
             keys,
             pattern,
             arg,
-        } => bulk(session, shared, action, keys, &pattern, &arg).await,
+        } => bulk(session, shared, action, keys, &pattern, &arg, &noted).await,
         Cmd::StreamInfo { key, count } => match session.stream_view(&key, count).await {
             Ok(v) => shared.lock().stream = Some(v),
             Err(e) => shared.lock().fail("xinfo", &e),
@@ -529,12 +691,16 @@ async fn serve(
             sh.pubsub_stop = None;
             sh.pubsub_on = false;
         }
-        Cmd::Publish { channel, message } => match session.publish(&channel, &message).await {
-            Ok(n) => shared
-                .lock()
-                .say(true, format!("published to {n} subscriber(s)")),
-            Err(e) => shared.lock().fail("publish", &e),
-        },
+        Cmd::Publish { channel, message } => {
+            let r = session.publish(&channel, &message).await;
+            noted.done(&r);
+            match r {
+                Ok(n) => shared
+                    .lock()
+                    .say(true, format!("published to {n} subscriber(s)")),
+                Err(e) => shared.lock().fail("publish", &e),
+            }
+        }
         Cmd::RefreshInfo => {
             let text = session.info("everything").await;
             let keyspace = session.keyspace().await;
@@ -738,7 +904,11 @@ async fn big_keys(
     let mut cursor = 0u64;
     let mut failed: Option<Error> = None;
     loop {
-        if shared.lock().bigkeys_stop {
+        let stop = {
+            let sh = shared.lock();
+            sh.bigkeys_stop || sh.closed
+        };
+        if stop {
             break;
         }
         let page = match session.scan(cursor, pattern, SCAN_COUNT).await {
@@ -806,6 +976,7 @@ async fn bulk(
     keys: Vec<String>,
     pattern: &str,
     arg: &str,
+    noted: &Noted<'_>,
 ) {
     let mut renamed: Vec<(String, String)> = Vec::new();
     let res = match action {
@@ -820,6 +991,7 @@ async fn bulk(
             session.rename_many(&renamed).await
         }
     };
+    noted.done(&res);
     let mut sh = shared.lock();
     sh.bulk = None;
     match res {
@@ -870,6 +1042,10 @@ async fn subscribe(
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     {
         let mut sh = shared.lock();
+        // The tab closed while this was connecting.
+        if sh.closed {
+            return;
+        }
         sh.pubsub_stop = Some(stop_tx);
         sh.pubsub_on = true;
     }
@@ -952,6 +1128,25 @@ fn merge(old: Option<ValuePage>, new: ValuePage) -> ValuePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0212: a write that reaches the session while the tab is
+    /// read-only is not sent, and says so; a read is.
+    #[test]
+    fn a_queued_write_is_refused_once_the_tab_is_read_only() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let audit = hs_core::audit::Audit::new(dir.path().into(), Default::default())
+            .scope(Default::default());
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let line = |args: &[&str]| Cmd::Console {
+            line: args.join(" "),
+            args: args.iter().map(|a| a.to_string()).collect(),
+        };
+        assert!(!refused(&line(&["DEL", "a"]), &shared, &audit));
+        shared.lock().read_only = true;
+        assert!(refused(&line(&["DEL", "a"]), &shared, &audit));
+        assert!(shared.lock().messages[0].1.contains("read-only"));
+        assert!(!refused(&line(&["GET", "a"]), &shared, &audit));
+    }
 
     #[test]
     fn a_page_appends_to_the_one_on_screen() {
@@ -1051,5 +1246,28 @@ mod depth_tests {
                 ("session:2".to_string(), "archive:session:2".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn a_write_is_named_for_the_audit_log_and_a_read_is_not() {
+        assert!(written(&Cmd::Open { key: "a".into() }).is_none());
+        assert!(
+            written(&Cmd::CountPrefix {
+                pattern: "a*".into()
+            })
+            .is_none()
+        );
+        let set = written(&Cmd::Run(Write::SetString {
+            key: "cart:1".into(),
+            value: b"hunter22".to_vec(),
+            keep_ttl: true,
+        }))
+        .expect("a write");
+        assert_eq!((set.verb.as_str(), set.target.as_str()), ("set", "cart:1"));
+        assert!(!set.detail.contains("hunter22"));
+        let keys = (1..=7).map(|n| format!("k{n}")).collect();
+        let gone = written(&Cmd::Delete { keys }).expect("a write");
+        assert_eq!(gone.target, "k1, k2, k3, k4, k5 …");
+        assert!(gone.detail.contains('7'), "{}", gone.detail);
     }
 }

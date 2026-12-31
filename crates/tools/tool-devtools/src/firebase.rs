@@ -306,11 +306,11 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             util::input(ui, s, theme, &mut st.claims, "{}", 2);
             ui.end_row();
             form::label(ui, &s.t("dt-firebase-ttl"));
-            ui.add(
+            ui.add(hs_ui::scroll::Wheel(
                 egui::DragValue::new(&mut st.ttl_minutes)
                     .range(1..=60)
                     .suffix(" min"),
-            );
+            ));
             ui.end_row();
         });
         ui.add_space(form::ROW_GAP);

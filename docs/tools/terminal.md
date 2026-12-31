@@ -36,7 +36,7 @@ Font fallback) but no code is taken from them.
   cursor styles and blink, scrollback (default 10 k, configurable), reflow on
   resize, mouse reporting modes, bracketed paste, OSC 0/2 title, OSC 7 cwd,
   OSC 8 hyperlinks, OSC 52 clipboard (off by default), OSC 133 shell
-  integration marks for prompt navigation (P1), bell (visual/toast/sound).
+  integration marks for prompt navigation (FEAT-0248), bell (visual/toast/sound).
 - **Transports**: `Pty` (`portable-pty`: ConPTY on Windows, forkpty
   elsewhere), `Ssh` (russh channel with PTY request and window-change),
   `DockerExec` (`bollard` exec with TTY), `KubectlExec` (via `kube` attach),
@@ -116,7 +116,8 @@ connection-shaped pages. It has three cards.
 line height, cursor, scrollback, colour scheme (16 ANSI from the theme or
 custom), bell, copy on select, paste warning for multi-line, right-click
 behaviour, confirm close with a running process, word separators, link
-detection on/off, OSC 52 allow.
+detection on/off, OSC 52 allow (not built: OSC 52 is off, with no setting
+for it; until 2026-12-29 it was on by mistake, BUG-0208).
 
 **Terminal List** - the shells and CLI tools the Terminal activity shows in
 its sidebar, in the order the sidebar uses. The **arrow buttons** move a row
@@ -188,7 +189,8 @@ colour. The profile stores neither yet.
 | Alt+Shift+D / Alt+Shift+E | split down / right (in-tab) |
 | Alt+arrows | move between in-tab panes |
 | Ctrl+Shift+W | close pane |
-| Ctrl+Shift+↑/↓ | previous / next prompt (shell integration, P1) |
+| Ctrl+Shift+↑/↓ | previous / next command (FEAT-0248) |
+| Ctrl+Shift+Y | copy the output of the marked command, or the last |
 | Ctrl+= / Ctrl+- | font zoom |
 
 ## 7. Tests
@@ -275,3 +277,49 @@ shells on this machine…** (`terminal-finding-shells`), and no shell is
 started; it looks again ten times a second, and the first-frame rule
 starts the shell once the shells are known. A pod's shell does not need
 the list and is not held up by it.
+
+## Addendum (2026-12-30): commands, their output and their time (FEAT-0248)
+
+A terminal tab knows where each command starts and ends, from the marks a
+prompt sends (OSC 133: `A` before the prompt, `B` after it, `C` when the
+command starts, `D;<code>` at its end).
+
+- **Drawn:** a bar at the left edge runs along the command and its output:
+  green when it went well, red when it failed, blue while it runs. The time
+  stands at the right end of the line that was typed, with the exit code
+  where it is not 0; it is left out where the line has text there.
+- **Previous / Next Command** (Ctrl+Shift+Up / Down) puts that command's
+  prompt at the top and marks it; past the newest is the prompt again, and
+  typing removes the mark. **Copy Output** (Ctrl+Shift+Y) copies what the
+  marked command printed, or the last one, and says so when its beginning
+  has left the scrollback. The buttons are off until a shell has told of a
+  command.
+- **Who sends the marks:** PowerShell 5 and 7 are given a script as their
+  first command, after the profile; bash 4.4 and later (Git Bash, and bash
+  in WSL) runs it from `PROMPT_COMMAND` at its first prompt; zsh reads one
+  `.zshenv` of ours in `cache/shell-marks`, which hands over to the user's
+  own. No file of the user's is written, and their prompt keeps its `$?`.
+  Neither variable reaches what the shell starts. A shell that sends marks
+  by itself (fish 4, or bash on a server or in a pod) is read the same way.
+- **PowerShell without its line editor** (PSReadLine, which the script
+  policy `Restricted` can keep from loading; the shell says so when it
+  starts) sends no marks and works as before. `Restricted` is what Windows
+  PowerShell has until a policy is set; PowerShell 7 comes with
+  `RemoteSigned`.
+- **Off** in Command Prompt, Nushell, bash before 4.4, zsh inside WSL, and
+  PowerShell in constrained language mode: those terminals are as they
+  were. Settings → Terminal → Shell Integration turns it off for all.
+- **Kept:** the last 1,000 commands whose output is still in the scrollback,
+  in memory only. They keep their lines when the window is resized, and go
+  with the lines when the screen is cleared. A full-screen program's screen
+  has none.
+- **Notify When Done** (docs/04, FEAT-0231) hears of a command's end as of a
+  job's. The notification names the program and the shell, never the
+  arguments, which can hold a password; what was stopped with Ctrl+C is not
+  told of.
+- **Not trusted:** any program can print a mark, so nothing acts on one. A
+  forged mark draws a wrong bar and no more.
+- **Not covered:** SSH tabs and the Editor's own terminal panel do not draw
+  them. Where a prompt tool writes the prompt after our hook (Oh My Posh in
+  bash), the first prompt does not say where it ends, so that one command is
+  shown with its prompt.

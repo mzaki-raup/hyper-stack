@@ -361,11 +361,13 @@ editor uses for its files. Owner's requirement, 2026-10-17.
   it rather than removing it, because a connection tab with no query in it
   has nothing to show.
 - The layout remembers which saved query each tab held and which was in
-  front (`State::queries`, `State::active_query`). The layout keeps one
-  buffer's text, and it is the **front tab's** — a saved tab comes back
-  from its file, an unsaved one comes back empty unless it was the tab in
-  front. Putting that text into the first tab instead of the active one
-  was the one thing this had to get right.
+  front (`State::queries`, `State::active_query`), and every tab's text
+  the file would not give back (`State::texts`, BUG-0224): a tab never
+  saved, and a saved one with changes, which comes back still marked as
+  changed. A saved tab without changes comes back from its file. Up to
+  1 MiB a tab is kept (`KEPT_TEXT_MAX`); a longer text in a tab that is
+  not in front is not kept. A layout written before this holds one text,
+  the **front tab's**, and it goes back into that tab.
 - Running, completion, Explain, history and Save Query all act on the tab
   in front; `DbTool::doc()`/`doc_mut()` is the one place that decides which
   that is.
@@ -795,3 +797,59 @@ A cell, a row (by its number) or every row shown (by the `#`) can be
 dragged onto an API request, where it becomes the body: the cell's value,
 a JSON object, a JSON list. The values are those the server returned, as
 Copy Cell gives them, not an edit that is still pending (docs/04).
+
+## Addendum (2026-12-29): chart a result (FEAT-0240)
+
+**Chart** in the result's footer draws the rows shown - with the grid's
+filter and sort - as bars or lines in place of the grid.
+
+- **Chart**, **Axis** and **Values** pick the kind, the column along the
+  axis and the columns drawn. To begin with, a date column (as a line) or
+  the first text column (as bars) is the axis and up to eight number
+  columns are the values; a key (`id`, `…_id`) is left out while there is
+  another number.
+- A NULL is a gap, never a zero. Two columns of one name are two series.
+- Series far smaller than the largest are drawn against a second axis at
+  the right, and named so in the legend.
+- A text column whose every value begins with a day as `2026-12-29`
+  (SQLite's dates) counts as a date column.
+- The first 2,000 rows are drawn and a line says so when there are more.
+  When an axis value is there more than once, a line says that its marks
+  lie on one another.
+- Nothing is sent to the server. The picture is made when the rows or the
+  choices change, not on every frame.
+- `db.chart` is Ctrl+Alt+Shift+F11.
+
+The planner and the drawing are `hs_ui::chart`, moved there from
+`tool-analytics`, which draws its cards with it as before.
+
+## Addendum (2026-12-30): pin a result and compare the next run (FEAT-0243)
+
+**Pin** in a result's footer keeps that result, with its time, beside the
+runs that come after it in the same query tab. On a later result the button
+is **Compare to Pinned**: the rows added, removed and changed since take the
+grid's place, as Chart does.
+
+- One pinned result per query tab. It stays while the tab is open, over other
+  runs and other tabs in front; it is kept in memory and never written to
+  disk, so a restart or a closed tab ends it. **Unpin** and **Pin This
+  Instead** are in the compare.
+- Rows are matched by the key columns: the table's primary key where the
+  result is of one table and holds it, else the ones the user ticks. Nothing
+  is guessed from a column's name. Rows that share a key are paired in the
+  order they came, and a line says so.
+- Only columns both results have are compared, by name (a second column of
+  one name is `name (2)`); a line names those only one of them has.
+- NULL is not an empty text. A changed row says each column's value before
+  and after.
+- A line warns when the row limit cut either result: a row past it reads as
+  added or removed.
+- Up to 20,000 rows on either side; a larger result says it is too large. The
+  compare is worked out off the UI thread, once per run and choice of key.
+  Nothing is sent to the server.
+- `db.pin` is Ctrl+Alt+Shift+F2, `db.compare_pinned` Ctrl+Alt+Shift+F3.
+
+The rows are walked by `compare.rs`, as the data compare's are. Both match
+keys by their text, whatever order the server sent them in, and take NULL as
+its own value; a script made of a data compare writes it as `NULL`
+(BUG-0227).

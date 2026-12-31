@@ -10,8 +10,8 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use crate::driver::{
-    Caps, Driver, Job, Listing, LogChunk, MAX_RUNS, Param, ParamKind, Result, Run, RunForm,
-    RunState, ServerInfo, iso_ms, slice_from,
+    Caps, Commit, Driver, Job, Listing, LogChunk, MAX_RUNS, Made, Param, ParamKind, Result, Run,
+    RunForm, RunState, ServerInfo, iso_ms, slice_from,
 };
 use crate::profile::ConnectConfig;
 use hs_core::service_http::{Http, s, seg};
@@ -59,6 +59,36 @@ fn run(r: &Value) -> Run {
         url: s(r, "html_url"),
         state,
     }
+}
+
+/// The commits of a compare answer (GitHub and Forgejo alike), newest
+/// first.
+pub fn compared(v: &Value) -> Vec<Commit> {
+    let list = v.get("commits").and_then(Value::as_array);
+    list.into_iter()
+        .flatten()
+        .rev()
+        .map(|c| {
+            let (inner, who) = match c.get("commit") {
+                Some(i) => (i, i.get("author").map(|a| s(a, "name"))),
+                None => (c, None),
+            };
+            Commit::new(s(c, "sha"), &s(inner, "message"), who.unwrap_or_default())
+        })
+        .collect()
+}
+
+/// The path that compares two commits of `repo`; an error when either is
+/// not known.
+pub fn compare_path(repo: &str, good: &str, bad: &str) -> Result<String> {
+    if good.is_empty() || bad.is_empty() {
+        return Err("the server does not say which commit a run was made from".into());
+    }
+    Ok(format!(
+        "/repos/{repo}/compare/{}...{}",
+        seg(good),
+        seg(bad)
+    ))
 }
 
 /// The inputs of a workflow's `workflow_dispatch`, or `None` when it has
@@ -323,6 +353,49 @@ impl Driver for GitHub {
         Ok(format!("cancelling {} {}", job.name, run.number))
     }
 
+    async fn good_runs(&mut self, job: &Job, run: &Run) -> Result<Vec<Run>> {
+        let branch = if run.reference.is_empty() {
+            String::new()
+        } else {
+            format!("&branch={}", seg(&run.reference))
+        };
+        let v = self
+            .http
+            .get_json(&format!(
+                "/repos/{}/actions/workflows/{}/runs?status=success&per_page={MAX_RUNS}{branch}",
+                self.repo,
+                seg(&job.id)
+            ))
+            .await?;
+        let runs = v.get("workflow_runs").and_then(Value::as_array);
+        Ok(runs.into_iter().flatten().map(self::run).collect())
+    }
+
+    async fn made(&mut self, _job: &Job, run: &Run) -> Result<Made> {
+        let v = self
+            .http
+            .get_json(&format!(
+                "/repos/{}/actions/runs/{}",
+                self.repo,
+                seg(&run.id)
+            ))
+            .await?;
+        Ok(Made {
+            revision: s(&v, "head_sha"),
+            params: Err("GitHub's API does not give a run's inputs".into()),
+        })
+    }
+
+    async fn commits(
+        &mut self,
+        _job: &Job,
+        good: (&Run, &str),
+        bad: (&Run, &str),
+    ) -> Result<Vec<Commit>> {
+        let path = compare_path(&self.repo, good.1, bad.1)?;
+        Ok(compared(&self.http.get_json(&path).await?))
+    }
+
     async fn log(&mut self, _job: &Job, run: &Run, from: u64) -> Result<LogChunk> {
         let jobs = self
             .http
@@ -435,5 +508,16 @@ mod tests {
         assert_eq!((r.id.as_str(), r.number.as_str()), ("99", "#12"));
         assert_eq!(r.duration_ms, Some(60_000));
         assert_eq!(r.who, "ada");
+    }
+
+    #[test]
+    fn a_compare_answer_reads_newest_first() {
+        let v = serde_json::json!({"commits": [
+            {"sha": "a", "commit": {"message": "one\n\nbody", "author": {"name": "dev"}}},
+            {"sha": "b", "commit": {"message": "two", "author": {"name": "ana"}}},
+        ]});
+        let got = compared(&v);
+        assert_eq!((got[0].id.as_str(), got[1].title.as_str()), ("b", "one"));
+        assert!(compare_path("o/r", "", "b").is_err());
     }
 }

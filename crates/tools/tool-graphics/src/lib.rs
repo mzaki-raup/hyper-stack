@@ -1091,11 +1091,11 @@ impl GraphicsTool {
                     }
                     if job == GenJob::Picture(ImageJob::Edit) {
                         ui.label(s.t("gfx-ai-edit-strength"));
-                        ui.add(
+                        ui.add(hs_ui::scroll::Wheel(
                             egui::Slider::new(&mut self.generate.strength, 0.0..=1.0)
                                 .show_value(false)
                                 .trailing_fill(true),
-                        )
+                        ))
                         .tip(s.t("gfx-ai-edit-strength-hint"));
                         ui.end_row();
                     }
@@ -1338,18 +1338,18 @@ impl GraphicsTool {
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
                     ui.label(s.t("gfx-new-image-width"));
-                    ui.add(
+                    ui.add(hs_ui::scroll::Wheel(
                         egui::DragValue::new(&mut form_state.width)
                             .range(1..=8192)
                             .suffix(" px"),
-                    );
+                    ));
                     ui.end_row();
                     ui.label(s.t("gfx-new-image-height"));
-                    ui.add(
+                    ui.add(hs_ui::scroll::Wheel(
                         egui::DragValue::new(&mut form_state.height)
                             .range(1..=8192)
                             .suffix(" px"),
-                    );
+                    ));
                     ui.end_row();
                     ui.label(s.t("gfx-new-image-background"));
                     ui.horizontal(|ui| {
@@ -1653,14 +1653,14 @@ impl GraphicsTool {
                             let v = ui.visuals_mut();
                             v.widgets.inactive.bg_fill = theme.border;
                             v.widgets.hovered.bg_fill = theme.surface_hover;
-                            ui.add(
+                            ui.add(hs_ui::scroll::Wheel(
                                 egui::Slider::new(
                                     &mut self.controls.transparent_tolerance,
                                     0..=100,
                                 )
                                 .suffix("%")
                                 .trailing_fill(true),
-                            );
+                            ));
                         });
                     });
                     if ui
@@ -1760,16 +1760,16 @@ impl GraphicsTool {
                         .unwrap_or((1, 1));
                     let before = (self.controls.width, self.controls.height);
                     if rows.row(&s.t("gfx-size"), Some(&apply), |ui| {
-                        ui.add(
+                        ui.add(hs_ui::scroll::Wheel(
                             egui::DragValue::new(&mut self.controls.width)
                                 .range(1..=20000)
                                 .prefix(s.t("gfx-prefix-w")),
-                        );
-                        ui.add(
+                        ));
+                        ui.add(hs_ui::scroll::Wheel(
                             egui::DragValue::new(&mut self.controls.height)
                                 .range(1..=20000)
                                 .prefix(s.t("gfx-prefix-h")),
-                        );
+                        ));
                         ui.checkbox(&mut self.controls.keep_aspect, s.t("gfx-keep-aspect"));
                     }) {
                         self.push(Op::Resize {
@@ -1791,12 +1791,12 @@ impl GraphicsTool {
                         }
                     }
                     if rows.row(&s.t("gfx-scale"), Some(&apply), |ui| {
-                        ui.add(
+                        ui.add(hs_ui::scroll::Wheel(
                             egui::DragValue::new(&mut self.controls.scale)
                                 .range(0.05..=16.0)
                                 .speed(0.05)
                                 .suffix("×"),
-                        );
+                        ));
                         let (w, h) = (
                             ((ow as f32) * self.controls.scale).round() as u32,
                             ((oh as f32) * self.controls.scale).round() as u32,
@@ -1815,11 +1815,11 @@ impl GraphicsTool {
                     rows.title(&s.t("gfx-extend"));
                     rows.row(&s.t("gfx-margins"), None, |ui| {
                         for (i, l) in ["L", "T", "R", "B"].iter().enumerate() {
-                            ui.add(
+                            ui.add(hs_ui::scroll::Wheel(
                                 egui::DragValue::new(&mut self.controls.extend[i])
                                     .range(0..=4000)
                                     .prefix(format!("{l} ")),
-                            );
+                            ));
                         }
                     });
                     if rows.row(&s.t("gfx-extend-colour"), Some(&apply), |ui| {
@@ -1876,11 +1876,11 @@ impl GraphicsTool {
                     });
                     if rows.row(&s.t("gfx-area"), Some(&apply), |ui| {
                         for (i, l) in ["X", "Y", "W", "H"].iter().enumerate() {
-                            ui.add(
+                            ui.add(hs_ui::scroll::Wheel(
                                 egui::DragValue::new(&mut self.controls.crop[i])
                                     .range(0..=20000)
                                     .prefix(format!("{l} ")),
-                            );
+                            ));
                         }
                     }) {
                         let [x, y, w, h] = self.controls.crop;
@@ -2267,7 +2267,9 @@ fn slider_block(
     v.widgets.inactive.bg_fill = theme.border;
     v.widgets.hovered.bg_fill = theme.surface_hover;
     let changed = ui
-        .add(slider.show_value(false).trailing_fill(true))
+        .add(hs_ui::scroll::Wheel(
+            slider.show_value(false).trailing_fill(true),
+        ))
         .changed();
     ui.add_space(6.0);
     SliderBlock {

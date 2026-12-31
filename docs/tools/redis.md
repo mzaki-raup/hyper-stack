@@ -57,7 +57,11 @@ server (Dragonfly, Garnet) on a best-effort basis.
 
 - `SCAN cursor MATCH pattern COUNT 500` on a background job; results stream
   into the tree; a cancel button stops long scans. Cluster mode scans each
-  master node.
+  master node. A scan stops at 200,000 keys and says so over the tree: a
+  filter finds the others. Closing the tab ends its scan, its big-key
+  search and its subscriptions (BUG-0215).
+- The tree's rows are worked out when the keys, their types or the open
+  groups change, and only those on screen are drawn (BUG-0216).
 - Grouping is purely client-side on the delimiter; a group node shows the count
   of children discovered so far and a ≈ sign when the scan is incomplete.
 - Flat list mode toggles grouping off. Sorting: name, type, TTL, size (size
@@ -91,7 +95,7 @@ Values over 1 MB load the first 256 KB with a "load full" button.
   paste runs sequentially.
 - Output rendered per RESP type (arrays as tables, maps as key/value, errors
   red). "Open as key" on any string that is an existing key.
-- Guards: `FLUSHALL`, `FLUSHDB`, `KEYS`, `DEBUG`, `SHUTDOWN`, `CONFIG SET`
+- Guards: `FLUSHALL`, `FLUSHDB`, `KEYS`, `EVAL`, `EVALSHA`, `FCALL`, `DEBUG`, `SHUTDOWN`, `CONFIG SET`
   require confirmation, and on a protected environment the confirmation asks
   for the environment's name to be typed. `MONITOR` is allowed with a warning
   banner and a stop button.
@@ -325,3 +329,28 @@ The Duration cell wears the shared log-level colours through
 
 The Keys tab's key list is a resizable column that can be hidden from
 the toolbar's first item (palette **Redis: Toggle Key Column**).
+
+## Addendum (2026-12-29): what Compare Environments reads (FEAT-0233)
+
+`compare::Keys` reads the names and types of the first 20,000 keys of the
+connection's database, with `SCAN` and `TYPE`. A scan that stopped there says
+so, and a key missing on that side is Not Known. No value is read.
+
+## Addendum (2026-12-29): watch a key (FEAT-0237)
+
+**Watch** beside the open key's buttons reads the key again every 1, 2
+(the default), 5, 10 or 30 seconds: its type, its TTL and the first page
+of its value.
+
+- A line under the buttons says when it last changed and how many fields,
+  members or entries were changed, added and removed; the rows of a
+  collection that changed are coloured (green for added, amber for
+  changed). A string is shown as a comparison, before and now.
+- Fields are matched by name and members by value, so the order a server
+  returns them in is no change. Of a key larger than one page only the
+  first page is watched, and nothing is said to be removed from it.
+- One read is out at a time. Nothing is read while the tab is not in
+  front, while a value is being edited or a dialog is open. Opening
+  another key starts afresh; a failed read stops the watch and says why.
+- It only reads, so it runs on a protected environment too.
+- `redis.watch` (Ctrl+Alt+Shift+Z) turns it on and off.

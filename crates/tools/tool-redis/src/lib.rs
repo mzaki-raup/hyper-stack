@@ -10,6 +10,7 @@
 //! counts the keys and asks for the prefix to be typed back.
 
 pub mod client;
+pub mod compare;
 pub mod console;
 pub mod depth;
 pub mod keytree;
@@ -17,5 +18,6 @@ pub mod profile;
 pub mod runner;
 pub mod ui;
 pub mod value;
+pub mod watch;
 
 pub use ui::{DESCRIPTOR, RedisFactory, RedisTool, State};

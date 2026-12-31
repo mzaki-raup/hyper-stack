@@ -237,7 +237,7 @@ store that already exists.
 | Item | State | Notes |
 |---|---|---|
 | Containers: Docker/Podman, Compose, remote over SSH | Completed | The Container activity, 2026-10-24: Docker, Podman, Kubernetes and Windows containers, images, Compose, pod logs into Logs, a shell in a pod (see the Container activity section above) |
-| API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Pending | Filed 2026-12-26 as task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file). Rhai is closed by ADR-020 - scripts are JavaScript on Boa and are built - so what is left of "scripts" is the assertions table (owner, 2026-12-26) |
+| API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Completed | Task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file), released in v0.187.0. Rhai is closed by ADR-020 - scripts are JavaScript on Boa - so "scripts" added the assertions table (owner, 2026-12-26) |
 | SQL: SQL Server, inline editing, explain, CSV import, Excel export | Completed | Inline editing, explain tree, CSV import and Excel export landed as depth programme phase B (2026-10-30); the ER diagram, DDL generator and the schema and data compares as phase H (2026-10-31); SQL Server with FEAT-0068 (2026-11-01) |
 | NoSQL: Elasticsearch/OpenSearch | Completed | Built as depth phase M (FEAT-0167 to FEAT-0171, 2026-12-04): the connection, the Search tab, the Logs source, Open in Kibana and the health card; what is still to be seen on screen is in the phase M row below. OpenSearch untested (none on the bench). OpenSearch 2.17.1 tried 2026-12-23 (phase M row) |
 | NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Completed | Task batch v0.26.0 (FEAT-0207 to FEAT-0215, 2026-12-27; its section at the end of this file says what each store has). DynamoDB was checked against DynamoDB Local only; a PartiQL console is not built |
@@ -252,7 +252,7 @@ store that already exists.
 | Git: log graph, blame, merge/rebase/cherry-pick, conflicts | Completed | The Git activity, 2026-10-29/30 (phases 2 and 3 in the Git activity section) |
 | SSH: port-forward UI, broadcast, server monitor | Completed | Depth programme phase E, 2026-10-30 |
 | S3: metadata/tags/versions, sync, policy viewer | Completed | Depth programme phase F, 2026-10-30 |
-| Shell: drag and drop, global search, installed mode | In-Progress | Drag and drop and global search filed 2026-12-26 as task batch v0.28.0 (FEAT-0222 to FEAT-0224). Installed mode is not wanted: the app stays portable (owner, 2026-12-26: "Remain Portable, not need install mode") |
+| Shell: drag and drop, global search, installed mode | Completed | Drag and drop and global search: task batch v0.28.0 (FEAT-0222 to FEAT-0224), released in v0.190.0. Installed mode is not wanted: the app stays portable (owner, 2026-12-26: "Remain Portable, not need install mode") |
 | Delivery: Linux x64 via `cargo-zigbuild`, beta channel, mirror source | Pending | On hold (owner, 2026-12-26: "For linux and MacOS release, hold on first") |
 | Devtools: network tools, process viewer, snippets, `.env` editor, scratchpad | Completed | Network Check, Listening Ports, Snippets and the .env editor as depth programme phase G (2026-10-30); the scratchpad is its own activity |
 
@@ -266,7 +266,7 @@ store that already exists.
 | NoSQL: Cassandra/ScyllaDB | Completed | Depth phase I (FEAT-0172 to FEAT-0174), 2026-12-04: the connection, keyspaces → tables → rows with paging by state and reviewed writes, the CQL console; Cassandra 5.0.9 on the bench; ScyllaDB untested (none on the bench); Address Translation for nodes advertised at an address this machine cannot reach (FEAT-0175, seen on screen); the gate green, released in v0.163.0 and v0.164.0; the on-screen check finished 2026-12-18 (FEAT-0173, FEAT-0174 Completed). ScyllaDB 6.2.3 tried 2026-12-23 (phase I row) |
 | Forge integration (GitHub/GitLab/Forgejo) | Completed | Project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories, the Files view, shallow clones and clone into a picked folder (FEAT-0100 to FEAT-0102, CR-0053, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), the gate green, released in v0.161.0; the on-screen checks were seen in the 2026-12-18 and 2026-12-19 rounds, and every item is Completed (2026-12-20) |
 | Plugin API (WASM) | Pending | Deferred, no item filed (owner, 2026-12-26: "Defer WASM, Remain what Hyperstack have now, for now") |
-| Detachable tabs, audit log, presentation mode | Pending | Audit log and presentation mode filed 2026-12-26 as task batch v0.30.0 (FEAT-0228, FEAT-0229); the audit log records writes and destructive commands only (owner, 2026-12-26). Detachable tabs not filed |
+| Detachable tabs, audit log, presentation mode | Completed | Audit log and presentation mode built as task batch v0.30.0 (FEAT-0228, FEAT-0229), released in v0.192.0; the audit log records writes and destructive commands only (owner, 2026-12-26). Detachable tabs are deferred, no item filed: not needed beside the other tab features (owner, 2026-12-29) |
 | macOS runner and bundle, aarch64 builds | Pending | On hold (owner, 2026-12-26) |
 
 ## UI follow-up (2026-10-14)
@@ -834,7 +834,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | NoSQL: create and drop an index (FEAT-0207) | Completed | MongoDB, CouchDB and Cassandra; Qdrant's stay read-only |
 | NoSQL: a MongoDB error is the server's sentence (BUG-0187) | Completed | Found by FEAT-0207 |
 | NoSQL: Qdrant's Next Page is always empty (BUG-0188) | Completed | Fixed against a mocked scroll; seen in the app on Qdrant 1.18.3, 2026-12-28 |
-| Explain's Ctrl+Shift+X never fires (BUG-0189) | In-Progress | Database and NoSQL: Ctrl+Shift+Q |
+| Explain's Ctrl+Shift+X never fires (BUG-0189) | Completed | Database and NoSQL: Ctrl+Shift+Q; pressed by the owner, 2026-12-29 |
 | NoSQL: Explain, with the plan as a tree (FEAT-0208) | Completed | MongoDB and CouchDB; Cassandra and Qdrant have no such answer |
 | NoSQL: schema inference from a sample (FEAT-0209) | Completed | Every store; at random on MongoDB |
 | A dropdown in a dialog opens behind it (BUG-0190) | Completed | Found by FEAT-0210; fixed once for every dropdown |
@@ -852,8 +852,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | Editor: tree-sitter highlighting for thirteen languages (FEAT-0216) | In-Progress | Built and checked on Windows; the other languages keep `syntect`. Not compiled on Linux or macOS |
-| Editor: folding (FEAT-0217) | In-Progress | Built and checked; Ctrl+click beside a fold is still to be tried by hand |
-| Editor: the minimap (FEAT-0218) | In-Progress | Built and checked 2026-12-27; dragging in it is still to be tried by hand |
+| Editor: folding (FEAT-0217) | Completed | Ctrl+click beside a fold tried by the owner, 2026-12-29 |
+| Editor: the minimap (FEAT-0218) | Completed | Checked 2026-12-27; dragging in it tried by the owner, 2026-12-29 |
 | Editor: snippets with tab stops (FEAT-0219) | Completed | 2026-12-27 |
 | Editor: an external formatter, and Format on Save (FEAT-0220) | Completed | 2026-12-27 |
 | Editor: the three-way merge editor (FEAT-0221) | Completed | 2026-12-27: resolved from the Git activity and the Editor in a real merge, `git status` clean |
@@ -864,8 +864,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 |---|---|---|
 | Editor: projects in subfolders, with Java's run configurations (FEAT-0230) | Completed | The owner, 2026-12-28 |
 | Editor: Run and Build in PowerShell (BUG-0195) | Completed | Wrappers, `-Dexec.mainClass`, several profiles, a program path with spaces |
-| Shell: files dropped on the window (FEAT-0222) | In-Progress | Built and tested; a real drag from the file manager is still to be tried |
-| Shell: dragging between tools (FEAT-0223) | In-Progress | Built and tested; the drags are still to be tried by hand in the app |
+| Shell: files dropped on the window (FEAT-0222) | Completed | Tried by the owner by hand, 2026-12-29 |
+| Shell: dragging between tools (FEAT-0223) | Completed | Tried by the owner by hand, 2026-12-29 |
 | Shell: Search Everywhere finds saved items of every tool (FEAT-0224) | Completed | Queries, requests, notes, snippets and log sources, seen in the app with their tools closed |
 
 ### v0.29.0 — API reach (`batch/v0.29.0`)
@@ -873,12 +873,148 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | API: export a collection as OpenAPI 3 (FEAT-0225) | Completed | With saved examples; exported both ways and read back in the app |
-| API: the mock server (FEAT-0226) | Pending | |
-| API: gRPC (FEAT-0227) | Pending | |
+| API: the mock server (FEAT-0226) | Completed | Released in v0.191.0 |
+| API: gRPC (FEAT-0227) | Completed | Reflection and proto files, unary and server-streaming calls; released in v0.191.0 |
 
 ### v0.30.0 — Reach (`batch/v0.30.0`)
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: the audit log of writes and destructive commands (FEAT-0228) | Pending | |
-| Shell: presentation mode (FEAT-0229) | Pending | |
+| Shell: the audit log of writes and destructive commands (FEAT-0228) | Completed | Built 2026-12-28; the gate green and seen in the app |
+| Shell: the log redactor is told the vault's secrets (BUG-0197) | Completed | Built 2026-12-28; the gate green and seen in the app |
+| Git: a host's version has a time limit of its own (BUG-0198) | Completed | Built 2026-12-28; the gate green and seen in the app |
+| Shell: presentation mode (FEAT-0229) | Completed | Built 2026-12-28; the gate green and seen in the app |
+
+### v0.31.0 — Shell: done and healthy (`batch/v0.31.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: notify when long work is done (FEAT-0231) | Completed | |
+| Home: environment health (FEAT-0232) | Completed | |
+
+### v0.31.1 — Security review (`batch/v0.31.1`)
+
+| Item | State | Notes |
+|---|---|---|
+| Database: a write can pass as a read on a read-only connection (BUG-0199) | In-Progress | |
+| Git: a saved token is given to any host (BUG-0200) | In-Progress | |
+| Git: Discard and Delete treat a file name as a pattern (BUG-0201) | In-Progress | |
+| Git: opening a folder can run a command from its .git/config (BUG-0202) | In-Progress | |
+| SFTP and S3: a name from the server can write outside its folder (BUG-0203) | In-Progress | |
+| S3 and SSH: Read-Only on a connection does nothing (BUG-0204) | In-Progress | |
+| API: a typed password or token is saved in plain text (BUG-0205) | Completed | |
+| Database and Containers: a confirmed write does not ask the guard again (BUG-0206) | In-Progress | |
+| API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | In-Progress | |
+| Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | In-Progress | |
+| SFTP: a file that claims a huge size ends the app (BUG-0209) | In-Progress | |
+| Service clients: an API key follows a redirect to another host (BUG-0210) | In-Progress | |
+| Analytics: Superset SQL Lab checks only the first word (BUG-0211) | In-Progress | |
+| Small gaps found by the review (BUG-0212) | In-Progress | |
+| Shell: the notifications panel hides all but one entry (BUG-0222) | Completed | |
+| Git: a repository's own filter commands run without a question (BUG-0221) | Completed | Moved to task batch v0.41.0 |
+
+### v0.31.2 — Speed review (`batch/v0.31.2`)
+
+| Item | State | Notes |
+|---|---|---|
+| Logs: a full window freezes the app and stops alerting (BUG-0213) | Completed | |
+| Editor: a busy language server holds the window (BUG-0214) | Completed | |
+| Redis: Pub/Sub and a scan go on after their tab closes (BUG-0215) | Completed | |
+| Redis: the key tree draws every row on every frame (BUG-0216) | Completed | |
+| Browser: the window may redraw without pause in the background (BUG-0217) | Completed | |
+| NoSQL: results are copied and formatted on every frame (BUG-0218) | Completed | |
+| Git and shared tree: every line and file is drawn (BUG-0219) | Completed | |
+| Editor: rename, long lines and debugger output (BUG-0220) | In-Progress | |
+
+### v0.32.0 — Shell: compare environments (`batch/v0.32.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: compare two environments (FEAT-0233) | Completed | Checked on stand-in servers; Docker, Kafka, NATS, Redis Streams and MQTT not tried |
+
+### v0.33.0 — Scratchpad: runbooks (`batch/v0.33.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Scratchpad: runbooks (FEAT-0234) | Completed | Checked on stand-in servers; Docker, a real SSH host and database servers not tried |
+
+### v0.34.0 — Shell: incident timeline (`batch/v0.34.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: incident timeline (FEAT-0235) | Completed | Checked on stand-in servers; a Docker or Podman engine's events not tried |
+| Logs: a jump picks another record while a filter is on (BUG-0223) | Completed | |
+| Shell: drag to scroll, and the wheel over sliders and numbers (FEAT-0263) | Completed | |
+
+### v0.35.0 — Quick wins (`batch/v0.35.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| NoSQL: compare two documents (FEAT-0236) | In-Progress | CouchDB not tried: its image is not on this machine |
+| Redis: watch a key (FEAT-0237) | Completed | |
+| API: compare a response (FEAT-0238) | Completed | |
+| API: copy a request as code (FEAT-0239) | Completed | |
+| Database: chart a result (FEAT-0240) | Completed | |
+| Email: compare two messages, and a preview by width (FEAT-0241) | In-Progress | Both are built; a real Mailpit is still to be tried |
+| Scratchpad: link a note to a connection, issue or query (FEAT-0242) | Completed | |
+| API: a gRPC test took a saved time for a leaked answer (BUG-0225) | Completed | Test only; the app did not change |
+| Build: zbus and zvariant advisories (BUG-0226) | Completed | Linux only; no Windows build contains them |
+
+### v0.36.0 — Data tools (`batch/v0.36.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Database: pin a result and compare the next run (FEAT-0243) | Completed | |
+| S3: storage map (FEAT-0244) | Completed | |
+| Queue: send dead letters back (FEAT-0245) | Completed | Tried on RabbitMQ 3 and 4; other brokers do not say where a message died |
+| Identity: why does this user have this role (FEAT-0246) | Completed | |
+| ETL: which pipelines read or write a table (FEAT-0247) | Completed | |
+| Database: the data compare mistakes rows and NULLs (BUG-0227) | Completed | |
+| v0.36.1 · Queue: peeking a quorum queue can lose its messages (BUG-0228) | Completed | RabbitMQ 4.0 to 4.2 not run |
+| v0.36.1 · Queue: Send Back refuses a quorum queue on RabbitMQ 4 (BUG-0229) | Completed | |
+
+### v0.37.0 — Operations tools (`batch/v0.37.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Terminal: commands, their output and their time (FEAT-0248) | Completed | |
+| SSH: one command on many hosts (FEAT-0249) | Completed | |
+| Logs: patterns (FEAT-0250) | Completed | |
+| Containers: why did it restart (FEAT-0251) | Completed | |
+| Automation: compare a failed run with the last good one (FEAT-0252) | Completed | |
+
+### v0.38.0 — Developer tools (`batch/v0.38.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Editor: Local History (FEAT-0253) | Completed | |
+| Editor: run one test (FEAT-0254) | Completed | |
+| Git: bisect (FEAT-0255) | Completed | |
+| Tracker: start work on an issue (FEAT-0256) | Completed | |
+| Browser: send a captured request to the API client (FEAT-0257) | Completed | |
+| Devtools: chains (FEAT-0258) | Completed | |
+| Graphics: a diagram from Compose or a namespace (FEAT-0259) | Completed | |
+| Containers: a value from a container's label is run by the shell in WSL (BUG-0230) | Completed | |
+
+### v0.39.0 — Shell comfort (`batch/v0.39.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: row density (FEAT-0260) | Completed | |
+| Shell: a first-run guide (FEAT-0261) | Completed | |
+| Shell: undo a delete (FEAT-0262) | Completed | |
+
+### v0.40.0 — Filed from v0.39.0
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: import connections from DBeaver (FEAT-0264) | Completed | a made-up file of six connections imported in the app; no password is read |
+| API Client: a deleted request leaves its secrets in the vault (BUG-0231) | In-Progress | fixed with tests; the delete is only in a right-click menu, so it was run as a UI test; the App box waits for a check by hand |
+
+### v0.41.0 — The two items left Pending
+
+| Item | State | Notes |
+|---|---|---|
+| Database: only the query tab in front keeps its unsaved text over a restart (BUG-0224) | Completed | three tabs seen over a restart in the app |
+| Git: a repository's own filter commands run without a question (BUG-0221) | Completed | off until trusted; the verbs that write through a filter wait |
+| Git: a received repository's hooks and other config commands run on the user's own verbs (BUG-0232) | Completed | the owner chose one question for all of them, 2026-12-31 |

@@ -229,6 +229,10 @@ disabled with the reason, never hidden). The trait's questions:
 
 ### 4.4 Charts
 
+> Since 2026-12-29 the planner and the drawing are `hs_ui::chart`, shared
+> with Database (FEAT-0240). `chart.rs` hands them a card's settings.
+
+
 Drawn with `egui_plot` (ADR-034) in the theme's colours; the series
 colours follow the card's `series_settings` colour where set, else the
 shared palette of eight. Hover shows the point's values as Metabase's
@@ -579,7 +583,9 @@ as Metabase's are (REST API v1, `/api/v1`).
 - **SQL**: SQL Lab through `POST /sqllab/execute/` against a database the
   account may query, capped by Rows per Run, **read-only** (§6): a
   statement that is not a `SELECT`, `WITH` or `SHOW`/`DESCRIBE` is
-  refused before it is sent. Open in Database picks the matching saved
+  refused before it is sent, and so is one with a changing word
+  (`DELETE`, `INTO`, `CALL` …) anywhere outside strings and quoted names,
+  a dollar-quoted string or a `/*!` comment (BUG-0211). Open in Database picks the matching saved
   connection (§4.3).
 - **Version gating**: Superset names its version in the page footer and
   in its bootstrap data only; the provider reads what it can and

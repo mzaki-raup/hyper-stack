@@ -530,7 +530,7 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
         theme,
         columns: if events { &event_columns } else { &columns },
         rows: &v.cells,
-        row_height: hs_ui::table::ROW_HEIGHT,
+        row_height: hs_ui::table::row_height(),
         show_filter: false,
         copy_row_label: &s.t("table-copy-row"),
         built_in_menu: true,
@@ -644,13 +644,7 @@ impl ApiTool {
         let mut missing = Vec::new();
         let text = crate::plan::resolve(s, &scopes, text, &mut missing);
         if !missing.is_empty() {
-            missing.sort();
-            missing.dedup();
-            let names = missing.join(", ");
-            cx.toast(
-                ToastLevel::Error,
-                s.i18n.t_args("api-missing-vars", &[("names", &names)]),
-            );
+            cx.toast(ToastLevel::Error, crate::plan::unresolved(s, missing));
             return;
         }
         match ws::message(kind, &text) {

@@ -58,6 +58,8 @@ pub enum Ask {
     RemoteImages(Vec<String>),
     /// The server's rendering, in the Browser activity.
     Browser,
+    /// This message beside another of the list (FEAT-0241).
+    Compare,
     /// One of the message's links, in the Browser activity.
     OpenLink(String),
 }
@@ -156,6 +158,12 @@ pub struct MessageView {
     /// Remote pictures by address: their image URI, or why not.
     remote: std::collections::HashMap<String, Result<String, String>>,
     pub remote_done: RemoteDone,
+    /// The width view, once its button is pressed: how wide, and the page
+    /// it shows. Off for every message when it is opened (FEAT-0241).
+    width: Option<f32>,
+    page: Option<std::sync::Arc<crate::width::Page>>,
+    /// A dialog of the tab is open over the message.
+    pub covered: bool,
     header_rows: Vec<Vec<String>>,
     header_table: TableState,
     pub raw: Lazy<Source>,
@@ -188,6 +196,9 @@ impl MessageView {
             remote_on: false,
             remote: std::collections::HashMap::new(),
             remote_done: RemoteDone::default(),
+            width: None,
+            page: None,
+            covered: false,
             header_rows: Vec::new(),
             header_table: TableState::default(),
             raw: Lazy::Idle,
@@ -352,6 +363,16 @@ impl MessageView {
         }
     }
 
+    /// The message and its headers as they were read, once they are here.
+    pub fn read(&self) -> Option<Read> {
+        let headers = self
+            .header_rows
+            .iter()
+            .filter_map(|r| Some((r.first()?.clone(), r.get(1)?.clone())))
+            .collect();
+        Some((self.message.clone()?, headers))
+    }
+
     /// The link Copy Link copies: the one picked on the HTML tab.
     pub fn picked(&self) -> Option<&str> {
         self.picked_link
@@ -427,13 +448,17 @@ impl MessageView {
         if caps.tags && !m.tags.is_empty() {
             facts.push((i18n.t("email-fact-tags"), m.tags.join(", ")));
         }
-        form::detail_table(
-            ui,
-            theme,
-            "email-message-facts",
-            facts.iter().map(|(k, v)| (k.as_str(), v.as_str())),
-        );
-        ui.add_space(form::PANE_GAP);
+        // The width view takes the facts' room: a mail is judged by more of
+        // it than a strip (FEAT-0241).
+        if !(self.sub == Sub::Html && self.width.is_some()) {
+            form::detail_table(
+                ui,
+                theme,
+                "email-message-facts",
+                facts.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            );
+            ui.add_space(form::PANE_GAP);
+        }
         // A source that would not decode is shown by its headers and its
         // raw source, with the reason (§4.4).
         if let Some(why) = &m.undecoded {
@@ -473,6 +498,9 @@ impl MessageView {
                 // Preview, Links and Source are taller together than a
                 // short pane: they scroll in the body's room, so the action
                 // row under them is never pushed off the pane (BUG-0124).
+                Sub::Html if self.width.is_some() && self.html_source.is_some() => {
+                    self.width_tab(ui, theme, i18n)
+                }
                 Sub::Html => {
                     self.drain_remote(ui.ctx());
                     egui::ScrollArea::vertical()
@@ -531,17 +559,23 @@ impl MessageView {
             return None;
         }
         let mut ask = None;
-        // The next inline picture, one at a time (FEAT-0178).
-        if !self.inline.values().any(|l| matches!(l, Lazy::Loading))
-            && let Some((part, slot)) = self
-                .inline
-                .iter_mut()
-                .find(|(_, l)| matches!(l, Lazy::Idle))
-        {
-            *slot = Lazy::Loading;
-            ask = Some(Ask::InlinePart(part.clone()));
+        if let Some(part) = self.next_inline() {
+            ask = Some(Ask::InlinePart(part));
         }
-        form::subsection(ui, theme, &i18n.t("email-html-preview"));
+        ui.add_space(form::ROW_GAP);
+        form::centred_row(ui, |ui| {
+            // A subsection's heading, with its button on the same line.
+            let size = ui.text_style_height(&egui::TextStyle::Body) + 1.5;
+            let title = egui::RichText::new(i18n.t("email-html-preview")).size(size);
+            ui.label(title.strong().color(theme.text));
+            ui.add_space(form::BUTTON_GAP);
+            if form::button(ui, theme, ph::DEVICES, &i18n.t("email-width"))
+                .tip(i18n.t("email-width-tip"))
+                .clicked()
+            {
+                self.toggle_width();
+            }
+        });
         ui.add_space(form::PANE_GAP);
         // Remote pictures wait for the user, for this message only (§6).
         let remote: Vec<String> = self
@@ -647,6 +681,111 @@ impl MessageView {
         ask
     }
 
+    /// The next inline picture to read, one at a time (FEAT-0178).
+    fn next_inline(&mut self) -> Option<String> {
+        if self.inline.values().any(|l| matches!(l, Lazy::Loading)) {
+            return None;
+        }
+        let (part, slot) = self
+            .inline
+            .iter_mut()
+            .find(|(_, l)| matches!(l, Lazy::Idle))?;
+        *slot = Lazy::Loading;
+        Some(part.clone())
+    }
+
+    /// The HTML tab with the width view in place of its preview, or back.
+    pub fn toggle_width(&mut self) {
+        self.sub = Sub::Html;
+        self.page = None;
+        self.width = match self.width {
+            Some(_) => None,
+            None => Some(crate::width::PHONE),
+        };
+    }
+
+    /// The mail's own HTML at a chosen width, in the shell's web view and
+    /// under its policy (§ Addendum 2026-12-30, FEAT-0241).
+    fn width_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n) -> Option<Ask> {
+        use crate::width::{self, DESKTOP, PHONE};
+        let mut width = self.width?;
+        let mut close = false;
+        form::centred_row_wrapped(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            for (to, icon, key) in [
+                (PHONE, ph::DEVICE_MOBILE, "email-width-phone"),
+                (DESKTOP, ph::DESKTOP, "email-width-desktop"),
+            ] {
+                let text = format!("{icon} {}", i18n.t(key));
+                if form::selectable_button(ui, width == to, &text).clicked() {
+                    width = to;
+                }
+            }
+            close = form::button(ui, theme, ph::X, &i18n.t("email-width-close")).clicked();
+        });
+        self.width = Some(width);
+        ui.add_space(form::ROW_GAP);
+        if close {
+            self.toggle_width();
+            return None;
+        }
+        if let Some(why) = width::failed(ui.ctx()) {
+            let text = i18n.t_args("email-width-none", &[("reason", &why)]);
+            form::note(ui, theme, ph::WARNING, &text);
+            return None;
+        }
+        form::hint(ui, theme, &i18n.t("email-width-hint"));
+        ui.add_space(form::PANE_GAP);
+        let ask = self.next_inline();
+        // The page is made once, when the pictures that came with the mail
+        // have been read.
+        if self.inline.values().any(|l| matches!(l, Lazy::Loading)) {
+            spinner(ui, i18n);
+            return ask.map(Ask::InlinePart);
+        }
+        let (Some(m), page) = (&self.message, &mut self.page) else {
+            return None;
+        };
+        let page = page.get_or_insert_with(|| {
+            let bytes = |part: &str| match self.inline.get(part) {
+                Some(Lazy::Ready(uri)) => match ui.ctx().try_load_bytes(uri) {
+                    Ok(egui::load::BytesPoll::Ready { bytes, .. }) => Some(bytes),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let pictures = m.attachments.iter().filter_map(|a| {
+                let cid = a.content_id.trim_matches(['<', '>']);
+                (!cid.is_empty()).then_some(())?;
+                Some((cid.to_string(), bytes(&a.part_id)?))
+            });
+            std::sync::Arc::new(width::Page::new(&m.html, pictures.collect()))
+        });
+        let room = ui.available_rect_before_wrap();
+        let room = room.intersect(ui.clip_rect()).shrink(1.0);
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(room.center().x - width.min(room.width()) / 2.0, room.top()),
+            egui::vec2(width.min(room.width()), room.height()),
+        );
+        ui.allocate_rect(room, egui::Sense::hover());
+        // Seen until the view is made, and while something covers it.
+        let line = egui::Stroke::new(1.0, theme.border);
+        ui.painter()
+            .rect_stroke(rect, 0.0, line, egui::StrokeKind::Outside);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            i18n.t("email-width-loading"),
+            egui::TextStyle::Body.resolve(ui.style()),
+            theme.text_muted,
+        );
+        if !self.covered && rect.width() > 1.0 && rect.height() > 1.0 {
+            let page = page.clone();
+            width::ask(ui.ctx(), width::Want { page, rect, width });
+        }
+        None
+    }
+
     /// One picture of the preview, as wide as the well at most.
     fn picture(&self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n, src: &Src, alt: &str) {
         let max = egui::vec2(ui.available_width(), 480.0);
@@ -698,7 +837,7 @@ impl MessageView {
             theme,
             columns: &columns,
             rows: &self.header_rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &copy,
             built_in_menu: true,
@@ -762,8 +901,8 @@ impl MessageView {
         // so Disposition is not cut off at the pane's edge.
         let columns = attachment_columns(i18n, ui.available_width());
         let copy = i18n.t("email-copy-row");
-        let height = (hs_ui::table::ROW_HEIGHT * (self.attach_rows.len() as f32 + 1.0)
-            + hs_ui::table::HEADER_HEIGHT
+        let height = (hs_ui::table::row_height() * (self.attach_rows.len() as f32 + 1.0)
+            + hs_ui::table::header_height()
             + 16.0)
             .min(220.0);
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
@@ -771,7 +910,7 @@ impl MessageView {
                 theme,
                 columns: &columns,
                 rows: &self.attach_rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &copy,
                 built_in_menu: true,
@@ -867,6 +1006,12 @@ impl MessageView {
                 .clicked()
             {
                 ask = Some(Ask::SaveRaw);
+            }
+            if form::button(ui, theme, ph::ARROWS_LEFT_RIGHT, &i18n.t("email-compare"))
+                .tip(i18n.t("email-compare-tip"))
+                .clicked()
+            {
+                ask = Some(Ask::Compare);
             }
             let link = self.picked().map(String::from);
             let copy_link = action_button(
@@ -1331,6 +1476,43 @@ mod tests {
                 "{label} is pushed off the pane: {r:?}"
             );
         }
+    }
+
+    /// FEAT-0241: a mail's own HTML is drawn only after its button is
+    /// pressed, for this message only, and never over a dialog.
+    #[test]
+    fn the_width_view_starts_from_its_button_and_only_there() {
+        let i = I18n::load("en");
+        let mut v = MessageView::new("m1", true, 13.0);
+        v.accept("m1", Ok(read()), &i);
+        v.sub = Sub::Html;
+        let caps = crate::provider::Product::Mailpit.caps();
+        let mut h = harness_sized(v, caps, egui::vec2(690.0, 700.0));
+        h.run();
+        assert!(crate::width::take(&h.ctx).is_none(), "not by itself");
+        h.get_by_label_contains("Width View").click();
+        h.run();
+        let want = crate::width::take(&h.ctx).expect("asked of the shell");
+        assert_eq!(want.width, crate::width::PHONE);
+        assert!((want.rect.width() - want.width).abs() < 0.5);
+        h.get_by_label_contains("Desktop").click();
+        h.run();
+        let wide = crate::width::take(&h.ctx).expect("asked again");
+        assert_eq!(wide.width, crate::width::DESKTOP);
+        assert!(wide.rect.width() <= 690.0, "shown smaller, not cut");
+        assert!(std::sync::Arc::ptr_eq(&want.page, &wide.page), "made once");
+
+        h.state_mut().0.covered = true;
+        h.run();
+        assert!(crate::width::take(&h.ctx).is_none(), "under a dialog");
+        h.state_mut().0.covered = false;
+        h.get_by_label_contains("Close Width View").click();
+        h.run();
+        let _ = crate::width::take(&h.ctx);
+        h.run_steps(2);
+        assert!(crate::width::take(&h.ctx).is_none(), "closed");
+        assert!(h.query_by_label_contains("Hello Ada").is_some());
+        assert!(MessageView::new("m2", true, 13.0).width.is_none());
     }
 
     #[test]

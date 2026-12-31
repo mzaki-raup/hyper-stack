@@ -3973,7 +3973,7 @@ dependencies = [
 
 [[package]]
 name = "hs-container"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "futures-util",
  "hs-core",
@@ -3992,7 +3992,7 @@ dependencies = [
 
 [[package]]
 name = "hs-core"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "argon2 0.5.3",
  "async-trait",
@@ -4024,6 +4024,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "similar",
  "socket2",
  "sqlformat",
  "sys-locale",
@@ -4045,7 +4046,7 @@ dependencies = [
 
 [[package]]
 name = "hs-dap"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "hs-core",
  "serde",
@@ -4055,7 +4056,7 @@ dependencies = [
 
 [[package]]
 name = "hs-diagram"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -4063,12 +4064,13 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "serde_norway",
  "svg2pdf",
 ]
 
 [[package]]
 name = "hs-editor"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -4101,7 +4103,7 @@ dependencies = [
 
 [[package]]
 name = "hs-git"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "hs-core",
  "similar",
@@ -4111,7 +4113,7 @@ dependencies = [
 
 [[package]]
 name = "hs-lsp"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "hs-core",
  "serde",
@@ -4122,7 +4124,7 @@ dependencies = [
 
 [[package]]
 name = "hs-ssh"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "chrono",
  "hs-core",
@@ -4142,7 +4144,7 @@ dependencies = [
 
 [[package]]
 name = "hs-term"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "alacritty_terminal",
  "egui",
@@ -4157,12 +4159,13 @@ dependencies = [
 
 [[package]]
 name = "hs-ui"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "egui",
  "egui-phosphor",
  "egui_extras",
  "egui_kittest",
+ "egui_plot",
  "futures-util",
  "harfrust",
  "hs-core",
@@ -4171,6 +4174,7 @@ dependencies = [
  "reqwest",
  "secrecy",
  "serde",
+ "serde_json",
  "skrifa",
  "tiny-skia",
  "tokio",
@@ -4324,7 +4328,7 @@ dependencies = [
 
 [[package]]
 name = "hyperstack"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "chrono",
  "clap",
@@ -4378,6 +4382,7 @@ dependencies = [
  "tool-terminal",
  "tool-tracker",
  "tracing",
+ "webview2-com",
  "windows-sys 0.61.2",
  "winresource",
  "wry",
@@ -9998,14 +10003,13 @@ checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
 
 [[package]]
 name = "tool-analytics"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "async-trait",
  "chrono",
  "csv",
  "egui",
  "egui_kittest",
- "egui_plot",
  "hs-core",
  "hs-editor",
  "hs-ui",
@@ -10023,7 +10027,7 @@ dependencies = [
 
 [[package]]
 name = "tool-api"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "base64 0.22.1",
  "boa_engine",
@@ -10062,7 +10066,7 @@ dependencies = [
 
 [[package]]
 name = "tool-automation"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -10083,7 +10087,7 @@ dependencies = [
 
 [[package]]
 name = "tool-browser"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "egui",
  "hs-core",
@@ -10097,11 +10101,13 @@ dependencies = [
 
 [[package]]
 name = "tool-containers"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
+ "chrono",
  "egui",
  "hs-container",
  "hs-core",
+ "hs-diagram",
  "hs-ui",
  "parking_lot",
  "serde",
@@ -10114,7 +10120,7 @@ dependencies = [
 
 [[package]]
 name = "tool-db"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10152,7 +10158,7 @@ dependencies = [
 
 [[package]]
 name = "tool-devtools"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "aes 0.9.3",
  "base64 0.22.1",
@@ -10164,6 +10170,7 @@ dependencies = [
  "des",
  "egui",
  "egui_kittest",
+ "flate2",
  "hickory-resolver",
  "hmac 0.12.1",
  "hs-core",
@@ -10195,7 +10202,7 @@ dependencies = [
 
 [[package]]
 name = "tool-editor"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "chrono",
  "egui",
@@ -10221,7 +10228,7 @@ dependencies = [
 
 [[package]]
 name = "tool-email"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10244,7 +10251,7 @@ dependencies = [
 
 [[package]]
 name = "tool-etl"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -10271,7 +10278,7 @@ dependencies = [
 
 [[package]]
 name = "tool-git"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "chrono",
  "egui",
@@ -10291,7 +10298,7 @@ dependencies = [
 
 [[package]]
 name = "tool-graphics"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "base64 0.22.1",
  "egui",
@@ -10309,7 +10316,7 @@ dependencies = [
 
 [[package]]
 name = "tool-idm"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -10336,7 +10343,7 @@ dependencies = [
 
 [[package]]
 name = "tool-logs"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -10361,7 +10368,7 @@ dependencies = [
 
 [[package]]
 name = "tool-nosql"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -10389,7 +10396,7 @@ dependencies = [
 
 [[package]]
 name = "tool-queue"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -10421,7 +10428,7 @@ dependencies = [
 
 [[package]]
 name = "tool-redis"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "chrono",
  "egui",
@@ -10445,8 +10452,9 @@ dependencies = [
 
 [[package]]
 name = "tool-s3"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
+ "async-trait",
  "egui",
  "hs-core",
  "hs-editor",
@@ -10457,11 +10465,12 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
 name = "tool-ssh"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "chrono",
  "egui",
@@ -10474,13 +10483,14 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "tool-terminal"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "egui",
  "hs-container",
@@ -10497,7 +10507,7 @@ dependencies = [
 
 [[package]]
 name = "tool-tracker"
-version = "0.191.0"
+version = "0.202.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -12528,9 +12538,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -12587,9 +12597,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -12798,9 +12808,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.15.0"
+version = "5.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1d34c27cc6cdd1f458427519dd6b8612f7b7e3f7b9a0b2355d041dda9869147"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
 dependencies = [
  "endi",
  "enumflags2",
@@ -12826,9 +12836,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant_utils"
-version = "4.2.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+checksum = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -47,18 +47,23 @@ pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
 };
 
 /// What the Home page asks the shell to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum HomeRequest {
     OpenTool(String),
     ReopenClosed(usize),
     ForgetClosed(Option<usize>),
-    OpenConnection { tool: String, id: String },
+    OpenConnection {
+        tool: String,
+        id: String,
+    },
     OpenFolderAsProject,
     NewConnection,
     NewWorkspace,
     SwitchWorkspace(String),
     OpenSettingsPage(&'static str),
     RunAction(&'static str),
+    /// An event of the timeline, in its tool.
+    Go(hs_core::timeline::Goto),
 }
 
 #[derive(Default)]
@@ -70,6 +75,17 @@ pub struct HomeHub {
     /// Workspace names from the registry, current first.
     pub workspaces: Vec<String>,
     pub requests: Vec<HomeRequest>,
+    /// The first-run guide is showing (FEAT-0261): set by the shell for
+    /// an empty workspace, and when it is asked for.
+    pub guide: bool,
+    /// The shell's Check Environment Health: Home asks when it is drawn.
+    pub check_health: bool,
+    /// The shell's Compare Environments: Home shows that page instead.
+    pub compare: bool,
+    /// The shell's Incident Timeline, likewise.
+    pub timeline: bool,
+    /// The moment it is asked for, until Home has been drawn with it.
+    pub timeline_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub type SharedHome = std::sync::Arc<parking_lot::Mutex<HomeHub>>;
@@ -86,6 +102,9 @@ impl ToolFactory for HomeFactory {
         Box::new(HomeTool {
             hub: self.hub.clone(),
             launcher: LauncherState::default(),
+            health: Default::default(),
+            compare: Default::default(),
+            timeline: Default::default(),
         })
     }
 }
@@ -93,6 +112,9 @@ impl ToolFactory for HomeFactory {
 pub struct HomeTool {
     hub: SharedHome,
     launcher: LauncherState,
+    health: crate::health::Board,
+    compare: crate::compare_ui::Page,
+    timeline: crate::timeline_ui::Page,
 }
 
 impl Tool for HomeTool {
@@ -295,6 +317,37 @@ impl Tool for HomeTool {
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let mut hub = self.hub.lock();
         let hub = &mut *hub;
+        if hub.compare {
+            use crate::compare_ui::Asked;
+            match crate::compare_ui::show(ui, &theme, s, &mut self.compare) {
+                Some(Asked::Back) => hub.compare = false,
+                Some(Asked::Open { kind, id }) => {
+                    if let Some(tool) = launcher::tool_for_kind(&kind) {
+                        hub.requests.push(HomeRequest::OpenConnection {
+                            tool: tool.to_string(),
+                            id,
+                        });
+                    }
+                }
+                Some(Asked::AddEnvironment) => hub
+                    .requests
+                    .push(HomeRequest::OpenSettingsPage("settings-environments")),
+                None => {}
+            }
+            return;
+        }
+        if hub.timeline {
+            use crate::timeline_ui::Asked;
+            if let Some(at) = hub.timeline_at.take() {
+                self.timeline.around(at);
+            }
+            match crate::timeline_ui::show(ui, &theme, s, &mut self.timeline) {
+                Some(Asked::Back) => hub.timeline = false,
+                Some(Asked::Go(to)) => hub.requests.push(HomeRequest::Go(to)),
+                None => {}
+            }
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt("hs-home")
             .auto_shrink([false, false])
@@ -304,8 +357,28 @@ impl Tool for HomeTool {
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         header(ui, &theme, s);
+                        if hub.guide {
+                            guide(ui, &theme, s, hub);
+                        }
                         get_started(ui, &theme, s, hub);
                         workspaces(ui, &theme, s, hub);
+                        let ask = std::mem::take(&mut hub.check_health);
+                        match crate::health::show(ui, &theme, s, &mut self.health, ask) {
+                            Some(crate::health::Asked::Open { kind, id }) => {
+                                if let Some(tool) = launcher::tool_for_kind(&kind) {
+                                    hub.requests.push(HomeRequest::OpenConnection {
+                                        tool: tool.to_string(),
+                                        id,
+                                    });
+                                }
+                            }
+                            Some(crate::health::Asked::AddConnection) => {
+                                hub.requests.push(HomeRequest::NewConnection)
+                            }
+                            Some(crate::health::Asked::Compare) => hub.compare = true,
+                            Some(crate::health::Asked::Timeline) => hub.timeline = true,
+                            None => {}
+                        }
                         ui.add_space(12.0);
                         let descs: Vec<&ToolDescriptor> = hub
                             .tools
@@ -449,6 +522,81 @@ fn get_started(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub
             HomeRequest::RunAction("palette.quick_open"),
         ),
     ];
+    card_grid(ui, theme, s, hub, &cards);
+    ui.add_space(8.0);
+}
+
+/// The first-run guide (FEAT-0261): one card for each thing that can
+/// be brought in from elsewhere. A card only opens its importer; no
+/// file is looked for, let alone read, before one is chosen there.
+fn guide(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub) {
+    use hs_ui::icons::ph;
+    section_title(ui, theme, &s.t("home-guide"));
+    ui.add(
+        egui::Label::new(egui::RichText::new(s.t("home-guide-hint")).color(theme.text_muted))
+            .wrap(),
+    );
+    ui.add_space(hs_ui::form::ROW_GAP);
+    let cards: [(&str, &str, &str, HomeRequest); 7] = [
+        (
+            ph::GEAR_SIX,
+            "home-guide-settings",
+            "home-guide-settings-hint",
+            HomeRequest::RunAction("guide.settings"),
+        ),
+        (
+            ph::TERMINAL,
+            "home-guide-ssh",
+            "home-guide-ssh-hint",
+            HomeRequest::RunAction("guide.ssh"),
+        ),
+        (
+            ph::DATABASE,
+            "home-guide-db",
+            "home-guide-db-hint",
+            HomeRequest::NewConnection,
+        ),
+        (
+            ph::DOWNLOAD_SIMPLE,
+            "home-guide-dbeaver",
+            "home-guide-dbeaver-hint",
+            HomeRequest::RunAction("guide.dbeaver"),
+        ),
+        (
+            ph::PAPER_PLANE_TILT,
+            "home-guide-api",
+            "home-guide-api-hint",
+            HomeRequest::RunAction("guide.api"),
+        ),
+        (
+            ph::GLOBE_HEMISPHERE_WEST,
+            "home-guide-env",
+            "home-guide-env-hint",
+            HomeRequest::RunAction("guide.env"),
+        ),
+        (
+            ph::CLOUD,
+            "home-guide-aws",
+            "home-guide-aws-hint",
+            HomeRequest::RunAction("guide.aws"),
+        ),
+    ];
+    card_grid(ui, theme, s, hub, &cards);
+    if hs_ui::form::button(ui, theme, ph::X, &s.t("home-guide-hide")).clicked() {
+        hub.requests.push(HomeRequest::RunAction("guide.hide"));
+    }
+    ui.add_space(hs_ui::form::ROW_GAP + 8.0);
+}
+
+/// Cards in three columns, two or one as the pane narrows; a click on
+/// one asks the shell for what it names.
+fn card_grid(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    hub: &mut HomeHub,
+    cards: &[(&str, &str, &str, HomeRequest)],
+) {
     let avail = ui.available_width();
     let cols = if avail > 900.0 {
         3
@@ -474,7 +622,6 @@ fn get_started(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub
         ui.add_space(gap);
         i += cols;
     }
-    ui.add_space(8.0);
 }
 
 fn action_card(

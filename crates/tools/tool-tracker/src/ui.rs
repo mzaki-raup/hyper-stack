@@ -26,6 +26,8 @@ use crate::driver::{self, Detail, Edit, NewItem, Page, PageRef};
 use crate::profile::{ProfileError, TrackerFields, wants_repo};
 use crate::runner::{self, Cmd, Shared, Status};
 
+mod start;
+
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "tracker",
     title_key: "tool-tracker",
@@ -77,6 +79,8 @@ pub struct State {
     /// The search builder's picks, and whether it is open (FEAT-0124).
     pub picks: crate::driver::Picks,
     pub builder: bool,
+    /// The repository work was last started in (FEAT-0256).
+    pub work_root: Option<std::path::PathBuf>,
 }
 
 /// What the right pane shows.
@@ -87,6 +91,7 @@ enum Pane {
     Status,
     Edit,
     New,
+    Start,
 }
 
 /// The Edit form: what the item had, and what the user has made of it.
@@ -224,6 +229,9 @@ pub struct TrackerTool {
     projects_asked: bool,
     /// The open ticket's sub-tickets table (FEAT-0123).
     children_table: TableState,
+    /// Start Work's form, and its branch on the way (FEAT-0256).
+    start: start::StartDraft,
+    start_slot: start::StartSlot,
 }
 
 impl Drop for TrackerTool {
@@ -359,6 +367,8 @@ impl TrackerTool {
             project_filter: String::new(),
             projects_asked: false,
             children_table: TableState::default(),
+            start: Default::default(),
+            start_slot: Default::default(),
         }
     }
 
@@ -559,7 +569,12 @@ impl TrackerTool {
             kind,
             self.address
         );
-        self.cmd = Some(runner::spawn(&s.runtime, cfg, self.shared.clone()));
+        self.cmd = Some(runner::spawn(
+            &s.runtime,
+            cfg,
+            self.shared.clone(),
+            self.audit(s),
+        ));
         // The first search waits for the driver's default query, unless
         // the tab was restored with one of its own.
         if !self.state.query.is_empty() {
@@ -637,16 +652,24 @@ impl TrackerTool {
         }
     }
 
-    fn guard(&self, cx: &mut ToolContext) -> bool {
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("tracker", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
+    fn guard(&self, cx: &mut ToolContext, verb: &str, target: &str) -> bool {
         if self.read_only() {
-            cx.toast(ToastLevel::Error, self.refusal(cx.services));
+            let why = self.refusal(cx.services);
+            self.audit(cx.services).refused(verb, target, "", &why);
+            cx.toast(ToastLevel::Error, why);
             return false;
         }
         true
     }
 
     fn open_status(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) || !self.shared.lock().caps.transition {
+        let item = self.state.item.as_deref().unwrap_or_default();
+        if !self.guard(cx, "change status", item) || !self.shared.lock().caps.transition {
             return;
         }
         let Some(key) = self.state.item.clone() else {
@@ -658,7 +681,12 @@ impl TrackerTool {
     }
 
     fn open_edit(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) {
+        let open = if self.is_pages() {
+            &self.state.page
+        } else {
+            &self.state.item
+        };
+        if !self.guard(cx, "edit", open.as_deref().unwrap_or_default()) {
             return;
         }
         if self.is_pages() {
@@ -709,7 +737,7 @@ impl TrackerTool {
 
     fn open_new(&mut self, cx: &mut ToolContext) {
         let caps = self.shared.lock().caps;
-        if !caps.create || !self.guard(cx) {
+        if !caps.create || !self.guard(cx, "create", "") {
             return;
         }
         let project = self.profile_project(cx.services);
@@ -765,6 +793,9 @@ impl TrackerTool {
     }
 }
 
+/// The address of an issue: this, its connection's id and its key.
+const ISSUE_URI: &str = "issue://";
+
 impl Tool for TrackerTool {
     fn wants_home_tab(&self) -> bool {
         true
@@ -792,6 +823,28 @@ impl Tool for TrackerTool {
 
     fn current_connection(&self) -> Option<&str> {
         self.state.conn_id.as_deref()
+    }
+
+    /// The open issue, for the notes about it (FEAT-0242).
+    fn note_subject(&self) -> Option<hs_core::tool::NoteSubject> {
+        let conn = self.state.conn_id.clone()?;
+        let key = self.state.item.clone()?;
+        let title = match self.detail() {
+            Some(d) => format!("{key} {}", d.item.summary),
+            None => key.clone(),
+        };
+        Some(hs_core::tool::NoteSubject {
+            uri: format!("{ISSUE_URI}{conn}/{key}"),
+            title,
+            connection: Some(conn),
+            file: None,
+        })
+    }
+
+    /// A tab on an issue's connection takes the request for the issue.
+    fn uri_affinity(&self, uri: &str) -> Option<u8> {
+        let (conn, _) = uri.strip_prefix(ISSUE_URI)?.split_once('/')?;
+        (self.state.conn_id.as_deref() == Some(conn)).then_some(0)
     }
 
     fn header(&self) -> Option<hs_core::tool::ToolHeader> {
@@ -885,6 +938,29 @@ impl Tool for TrackerTool {
                 self.connect(cx.services);
                 true
             }
+            // An issue a note is about: conn id, then its key.
+            OpenRequest::File { uri, .. } => {
+                let Some((conn, key)) = uri
+                    .strip_prefix(ISSUE_URI)
+                    .and_then(|rest| rest.split_once('/'))
+                else {
+                    return false;
+                };
+                if self.state.conn_id.as_deref() == Some(conn) {
+                    self.select(key.to_string());
+                    return true;
+                }
+                let known = cx.services.connections.read().by_id(conn).is_some();
+                if known {
+                    self.state = State {
+                        conn_id: Some(conn.to_string()),
+                        item: Some(key.to_string()),
+                        ..Default::default()
+                    };
+                    self.connect(cx.services);
+                }
+                known
+            }
             _ => false,
         }
     }
@@ -903,6 +979,11 @@ impl Tool for TrackerTool {
                 "tracker.transition",
                 "Tracker: Change Status…",
                 Some("tracker.transition"),
+            ),
+            c(
+                "tracker.start",
+                "Tracker: Start Work…",
+                Some("tracker.start"),
             ),
             c("tracker.edit", "Tracker: Edit…", None),
             c("tracker.comment", "Tracker: Comment…", None),
@@ -946,12 +1027,17 @@ impl Tool for TrackerTool {
                 self.open_status(cx);
                 true
             }
+            "tracker.start" => {
+                self.open_start(cx);
+                true
+            }
             "tracker.edit" => {
                 self.open_edit(cx);
                 true
             }
             "tracker.comment" => {
-                if self.guard(cx) {
+                let item = self.state.item.as_deref().unwrap_or_default();
+                if self.guard(cx, "comment", item) {
                     self.pane = Pane::View;
                     self.focus_comment = true;
                 }
@@ -1194,6 +1280,19 @@ impl Tool for TrackerTool {
                     .clicked()
                 {
                     self.open_status(cx);
+                }
+                if hs_ui::toolbar::btn_enabled(
+                    ui,
+                    &theme,
+                    ready && has_item,
+                    ph::GIT_BRANCH,
+                    &s.t("tracker-start"),
+                )
+                .tip(s.t("tracker-start-tip"))
+                .tip_disabled(s.t("tracker-select-first"))
+                .clicked()
+                {
+                    self.open_start(cx);
                 }
                 if caps.edit
                     && hs_ui::toolbar::btn_enabled(
@@ -1466,6 +1565,7 @@ impl TrackerTool {
                 self.select(k);
             }
         }
+        self.poll_start(cx);
         // A new item, once created, is the one selected.
         if let Some(key) = self.shared.lock().created.take() {
             self.state.item = Some(key.clone());
@@ -1525,6 +1625,7 @@ impl TrackerTool {
                         Pane::Status => self.status_pane(ui, &theme, cx),
                         Pane::Edit => self.edit_pane(ui, &theme, cx),
                         Pane::New => self.new_pane(ui, &theme, cx),
+                        Pane::Start => self.start_pane(ui, &theme, cx),
                     }
                 }
             });
@@ -1971,7 +2072,7 @@ impl TrackerTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -2292,7 +2393,7 @@ impl TrackerTool {
                         theme,
                         columns: &columns,
                         rows: &rows,
-                        row_height: hs_ui::table::ROW_HEIGHT,
+                        row_height: hs_ui::table::row_height(),
                         show_filter: false,
                         copy_row_label: &s.t("table-copy-row"),
                         built_in_menu: true,
@@ -2375,7 +2476,7 @@ impl TrackerTool {
             )
             .tip(s.t("tracker-comment-tip"))
             .clicked()
-            && self.guard(cx)
+            && self.guard(cx, "comment", key)
         {
             let body = std::mem::take(&mut self.comment);
             self.send(Cmd::Comment(key.to_string(), body));
@@ -2455,7 +2556,7 @@ impl TrackerTool {
             });
         });
         if let Some(t) = go
-            && self.guard(cx)
+            && self.guard(cx, "change status", &key)
         {
             self.send(Cmd::Transition(key, t));
             self.pane = Pane::View;
@@ -2611,7 +2712,7 @@ impl TrackerTool {
             self.edit = None;
             self.pane = Pane::View;
         }
-        if save && self.guard(cx) {
+        if save && self.guard(cx, "edit", &key) {
             self.send(Cmd::Edit(key, edit));
             self.edit = None;
             self.pane = Pane::View;
@@ -2739,7 +2840,7 @@ impl TrackerTool {
             self.new = None;
             self.pane = Pane::View;
         }
-        if create && self.guard(cx) {
+        if create && self.guard(cx, "create", &item.project) {
             self.send(Cmd::Create(item));
         }
     }
@@ -2831,7 +2932,7 @@ impl TrackerTool {
             if back {
                 self.page_edit = None;
             }
-            if publish && self.guard(cx) {
+            if publish && self.guard(cx, "publish page", &page.id) {
                 self.send(Cmd::Publish(page, body));
                 self.page_edit = None;
             }

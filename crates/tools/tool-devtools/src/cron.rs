@@ -596,23 +596,33 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &hs_core::Services, theme: &hs_u
             match st.frequency {
                 FrequencySetting::EveryNMinutes => {
                     form::label(ui, &s.t("dt-cron-interval-minutes"));
-                    ui.add(egui::DragValue::new(&mut st.interval).range(1..=59));
+                    ui.add(hs_ui::scroll::Wheel(
+                        egui::DragValue::new(&mut st.interval).range(1..=59),
+                    ));
                     ui.end_row();
                 }
                 FrequencySetting::EveryNHours => {
                     form::label(ui, &s.t("dt-cron-interval-hours"));
-                    ui.add(egui::DragValue::new(&mut st.interval).range(1..=23));
+                    ui.add(hs_ui::scroll::Wheel(
+                        egui::DragValue::new(&mut st.interval).range(1..=23),
+                    ));
                     ui.end_row();
                     form::label(ui, &s.t("dt-cron-at-minute"));
-                    ui.add(egui::DragValue::new(&mut st.minute).range(0..=59));
+                    ui.add(hs_ui::scroll::Wheel(
+                        egui::DragValue::new(&mut st.minute).range(0..=59),
+                    ));
                     ui.end_row();
                 }
                 _ => {
                     form::label(ui, &s.t("dt-cron-at"));
                     form::centred_row(ui, |ui| {
-                        ui.add(egui::DragValue::new(&mut st.hour).range(0..=23));
+                        ui.add(hs_ui::scroll::Wheel(
+                            egui::DragValue::new(&mut st.hour).range(0..=23),
+                        ));
                         ui.label(":");
-                        ui.add(egui::DragValue::new(&mut st.minute).range(0..=59));
+                        ui.add(hs_ui::scroll::Wheel(
+                            egui::DragValue::new(&mut st.minute).range(0..=59),
+                        ));
                     });
                     ui.end_row();
                 }
@@ -634,7 +644,9 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &hs_core::Services, theme: &hs_u
                 FrequencySetting::Monthly | FrequencySetting::Yearly
             ) {
                 form::label(ui, &s.t("dt-cron-day-of-month"));
-                ui.add(egui::DragValue::new(&mut st.day_of_month).range(1..=31));
+                ui.add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut st.day_of_month).range(1..=31),
+                ));
                 ui.end_row();
                 if st.frequency == FrequencySetting::Yearly {
                     form::label(ui, &s.t("dt-cron-month"));

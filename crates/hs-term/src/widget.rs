@@ -4,7 +4,7 @@
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Flags, LineLength};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Vec2};
 
@@ -143,6 +143,10 @@ pub struct TerminalView {
     /// Search hits to highlight (set by the owner) and the current one.
     pub search_matches: Vec<SearchMatch>,
     pub search_current: Option<usize>,
+    /// Mark each command the shell told of, with its time and exit code.
+    pub show_commands: bool,
+    /// The command jumped to.
+    pub command: Option<u64>,
     dragging: bool,
     last_cell: Vec2,
 }
@@ -157,6 +161,8 @@ impl TerminalView {
             link_detection: true,
             search_matches: Vec::new(),
             search_current: None,
+            show_commands: false,
+            command: None,
             dragging: false,
             last_cell: Vec2::new(8.0, 16.0),
         }
@@ -465,6 +471,62 @@ impl TerminalView {
             .map(|(i, m)| (m.line, m.start, m.end, Some(i) == self.search_current))
             .collect();
 
+        if self.show_commands {
+            let commands = session.commands.lock();
+            let in_view = commands
+                .iter()
+                .filter_map(|c| Some((c, commands.span(c)?)))
+                .filter(|(_, s)| s.last >= first_line && s.prompt < last_line);
+            for (c, span) in in_view {
+                let y = |line: i32| origin.y + (line - first_line) as f32 * cell.y;
+                // One that still runs is marked down to where it is.
+                let last = span.last.min(content.cursor.point.line.0.max(span.input));
+                let (top, bottom) = (y(span.prompt), y(last.saturating_add(1)));
+                let failed = c.code.is_some_and(|c| c != 0);
+                let colour = if c.running() {
+                    theme.palette[4]
+                } else if failed {
+                    theme.palette[1]
+                } else {
+                    theme.palette[2]
+                };
+                if self.command == Some(c.id) {
+                    let rows = Rect::from_x_y_ranges(rect.x_range(), top..=bottom);
+                    let fill = theme.foreground.gamma_multiply(0.08);
+                    painter.rect_filled(rows, CornerRadius::ZERO, fill);
+                }
+                let bar = rect.left() + 1.0..=rect.left() + 3.0;
+                painter.rect_filled(
+                    Rect::from_x_y_ranges(bar, top + 1.0..=bottom - 1.0),
+                    CornerRadius::ZERO,
+                    colour,
+                );
+                let Some(took) = c.took else { continue };
+                let mut label = short_time(took);
+                if let Some(code) = c.code.filter(|c| *c != 0) {
+                    label = format!("{} {code} · {label}", hs_ui::icons::ph::X_CIRCLE);
+                }
+                let ink = if failed {
+                    colour
+                } else {
+                    theme.foreground.gamma_multiply(0.6)
+                };
+                let galley = painter.layout_no_wrap(label, egui::FontId::proportional(11.0), ink);
+                let at = Pos2::new(
+                    rect.right() - galley.size().x - 8.0,
+                    y(span.input) + (cell.y - galley.size().y) / 2.0,
+                );
+                // Left out where the line has text of its own there.
+                if span.input < first_line || span.input >= last_line {
+                    continue;
+                }
+                let used = t.grid()[Line(span.input)].line_length().0;
+                if origin.x + used as f32 * cell.x + 8.0 < at.x {
+                    painter.galley(at, galley, ink);
+                }
+            }
+        }
+
         // Group cells into runs of equal style per line.
         let mut run_text = String::new();
         let mut run_start: Option<(Pos2, Color32, Color32, Flags)> = None;
@@ -680,6 +742,16 @@ impl TerminalView {
         }
         drop(t);
         resp
+    }
+}
+
+/// `35 ms`, `1.2 s`, `2 min 5 s`, `1 h 3 min`.
+pub fn short_time(took: std::time::Duration) -> String {
+    match took.as_secs() {
+        0 => format!("{} ms", took.as_millis()),
+        1..60 => format!("{:.1} s", took.as_secs_f32()),
+        s @ 60..3600 => format!("{} min {} s", s / 60, s % 60),
+        s => format!("{} h {} min", s / 3600, s % 3600 / 60),
     }
 }
 

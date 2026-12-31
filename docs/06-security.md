@@ -96,6 +96,16 @@ existing workspace keeps exactly the protection it had.
 | Tracker | the tab is read-only: Change Status, Edit, Comment and New Item are disabled with the reason, and the driver refuses them as well; the toolbar's unlock asks, naming the environment, before it allows them for that tab (CR-0111) (docs/tools/tracker.md §6) |
 | Identity | the tab opens read-only: every write control is drawn disabled with the reason, and the provider refuses a write that reaches it anyway (`Guarded`); **Allow Writes** asks, naming the environment, and lasts until the tab reconnects or closes; delete, regenerate a secret and log out all sessions still ask for the name to be typed (docs/tools/idm.md §6) |
 
+**A connection's own Read-Only box is stronger** (BUG-0204): S3 and the
+SFTP pane refuse the same verbs for it in every environment, and no Allow
+Writes is offered. A presigned S3 PUT counts as a write under both guards.
+The box cannot limit what is typed in a shell.
+
+**The guard is asked where a write starts, not only on its button**
+(BUG-0206, BUG-0212). An answered question asks it again (Database's Run
+Anyway and Import; the container, cluster and Compose verbs), and so does the
+Redis and NoSQL session when a queued write's turn comes.
+
 The whole main area gets a 2 px frame in the environment colour, and the title
 bar, the banner and Settings → Environments show the red shield in place of
 the tier's icon (docs/04 §5).
@@ -117,13 +127,28 @@ that names the environment, only its Allow Writes unlocks the tab, and a
 question still open when the environment changes is dropped
 (`hs_core::environments::AllowWritesAsk`). Where the session itself
 refuses on a flag it was opened with (Database, Queue, Automation, Tracker,
-a Cassandra session) it reconnects to match; Database never drops a running
+a Cassandra or DynamoDB session) it reconnects to match; Database never drops a running
 statement or an open transaction for that - it refuses writes at once and
 reconnects when the statement has ended and the transaction is closed.
-Identity's gate is shared with its provider and changes in place; Redis has
-no flag but the tab's. At start the shell sets the saved active environment
+Identity's gate is shared with its provider and changes in place; Redis and
+the other NoSQL sessions read the tab's. At start the shell sets the saved active environment
 **before** it restores the tabs, so a restored tab connects under it. No
 event is needed for any of this, so none can be missed.
+
+## 3a. Where a credential goes (BUG-0210, BUG-0207)
+
+**A credential stays with its server.** A redirect is followed while scheme,
+host and port stay the same (`hs_core::service_http::same_server_redirects`,
+used by the shared service client, the AI and Git host client, Qdrant and
+ClickHouse). Where it leaves, a read is made there once more without the
+credential - a build's log is often kept on a storage host with a signed
+address - and a write is not sent on; the message names the other host. S3
+has its own rule (docs/tools/s3.md); the API Client follows the request's own
+setting.
+
+**An error names the host, never the address**, whose path and query can hold
+a key. A secret copied from the variable popup is cleared from the clipboard
+like one copied in Settings.
 
 ## 4. Destructive SQL classifier
 
@@ -177,8 +202,27 @@ memory limits per run. Scripts are visible in the request file, never hidden.
 
 - Copying a secret or a token from the JWT tool clears the clipboard after a
   timeout (setting).
-- "Presentation mode" (command palette) masks all hostnames, usernames and IPs
-  in titles, trees and status bar, for screen sharing.
+- **Presentation mode** (command palette, Ctrl+Alt+Shift+P) masks host names,
+  user names and IP addresses in what the shell draws, for screen sharing
+  (FEAT-0229, 2026-12-28). It is off at every start and is not saved.
+  - **What is masked:** an IPv4 or IPv6 address; both sides of `user@host`;
+    the host of a URL and the login before it; and, as a whole word, each
+    host and user name a saved connection holds and this computer's own.
+    Never a part of a longer word: `bastions` is not `bastion`. A name
+    every server has (`postgres`, `root`, `admin`, `localhost` …) tells
+    nobody anything and is masked only in `user@host`.
+  - **By what:** `host-1`, `host-2`, `user-1` … A name keeps its stand-in
+    until the app closes, so two connections still read as two and the same
+    host reads the same in its tab, its row and its header.
+  - **Where:** tab titles (the inner strips too), the header band, list rows
+    in every sidebar, dashboard cards, Home's Pinned and Recent, the status
+    bar, the dock's jobs, the palette's rows and toasts.
+  - **What is not:** what a tool draws itself - terminal output, query
+    results, a log, a key tree - and forms, dialogs, tooltips and Settings.
+    A connection *named* after its customer keeps that name: it is not a
+    host or a user.
+  - A mark in the title bar says it is on; a click on it ends it. Nothing
+    but the drawing changes: what is copied, saved or sent is the real text.
 
 ## 8. Updates and distribution
 
@@ -433,3 +477,201 @@ requests from saved examples while it is started. What bounds it:
   once. No CORS header is sent, so a web page of another origin cannot
   read an answer.
 - It ends with its tab, and does not start by itself with the app.
+
+## Addendum (2026-12-28): the audit log (FEAT-0228)
+
+What this app changed, and where: one record for each write or destructive
+command a tool sends for the user. Reads are not recorded (owner,
+2026-12-26). It is local, it is nobody's evidence - whoever can use the
+folder can edit the file - and the servers' own audit stays the
+authority.
+
+**A record holds** the time (UTC), the workspace, the tool, the
+connection's id and name, the environment and whether it is protected, the
+verb, the target (a table, a key, an object, a queue, a container), a
+detail, the outcome and the operating system's user.
+
+| Outcome | When |
+|---|---|
+| `ok` | the server took it |
+| `failed` | it was sent and refused or lost; the error in words |
+| `refused` | this app did not send it: a read-only profile, or a protected environment without Allow Writes |
+
+A question the user cancels is not a write and leaves no record.
+
+**A record never holds a value.** The detail is what says *what kind* of
+change it was, without the data:
+
+- a SQL or CQL statement with every literal and every comment replaced by
+  `?`, cut at 2,000 characters;
+- a Redis command as its verb and its key, never what was stored;
+- a document's id and the **names** of the fields changed or filtered on;
+- a file's, object's or message's name, count and size, never its content.
+
+On top of that every text field goes through the redactor, which holds each
+secret the vault has given out in this session (below).
+
+**Where:** `HyperStackData/audit/YYYY-MM.jsonl`, one JSON object per line.
+It is personal state, so it is not in the workspace folder, which may be
+committed to a repository. Whole months are kept and removed: twelve by
+default, Settings -> Audit Log sets it, and 0 keeps them all. Identity keeps its own
+`idm/audit.jsonl` (docs/tools/idm.md 6.4) and writes here as well.
+
+**How:** `Services::audit`. A tool hands over a record and goes on; one
+thread writes, in order, and the app waits for it when it closes. A record
+that cannot be written is a warning in the log and in the viewer: a write
+is never held back because its record failed.
+
+**The viewer** is a page of Settings, *Audit Log* (command palette: *Show
+Audit Log*, Ctrl+Alt+Shift+A). It lists the records,
+newest first, with filters for tool, connection, environment, outcome and
+time; the picked row's detail; Export to CSV or JSON lines; and Clear,
+which asks for the word to be typed and leaves one record saying it was
+done.
+
+**Not recorded, on purpose:**
+
+- a request sent from the API Client, which has its own history;
+- what is typed in a terminal, the app's or a server's: the app does not
+  know what a shell line does;
+- Git's stage, unstage and fetch, and a file saved on this computer;
+- a message marked read because it was opened;
+- a dry run, a plan and `compose config`, which change nothing.
+
+An ETL run is recorded when it is sent, not when it ends: the server's own
+run history has the end. A statement the app cannot read as a write is not
+one here either, so a function called from a `SELECT` leaves no record.
+
+### The redactor is fed by the vault (BUG-0197)
+
+Section 9 says the log never contains a secret, and `logging::Redactor`
+replaces the values it knows. Until now nothing told it any. The vault
+store gives it each value of four characters or more as it is read or
+written, and the log and the audit log share the one redactor. Locking the
+vault does not empty it: a line written after may still name what was used
+before.
+
+## Addendum (2026-12-29): Compare Environments (FEAT-0233)
+
+- **No value of a secret is shown, copied or kept.** The two sides are
+  compared in memory and only the outcome leaves `hs_core::compare`: Same,
+  Different, only in one, or Not Known while the vault is locked. That
+  covers a vault reference, a variable or field whose name says it is a
+  secret, a field filled from such a variable, and a value that carries one
+  (`Password=…`, `?token=…`, a bearer token). An address is shown without its
+  sign-in. The page writes no file.
+- **It only reads.** Every connection is opened read-only, whatever its
+  profile and environment allow. Redis is asked `SCAN` and `TYPE`, brokers
+  for their list, engines for theirs; no value and no message is read.
+- **It signs in only when asked.** Read Servers is a button; nothing
+  repeats it, so a wrong password is tried once.
+
+## Addendum (2026-12-29): runbooks (FEAT-0234)
+
+A note's steps run SQL, shell commands, API requests and restarts
+(docs/tools/scratchpad.md §7). A note may have been written by somebody
+else, so:
+
+- **Nothing runs by itself**, and only a block that says `run` can. Steps
+  are found in the note before variables are put in, so a value holding a
+  fence does not make one.
+- **What asks first:** a SQL step with any statement that is not a read; a
+  shell command, always, since its text does not say what it does; a
+  request other than GET, HEAD and OPTIONS, and any request that carries a
+  vault secret, since the note decides where that goes; a restart, always.
+  The question shows the whole text with its variables in place and
+  secrets masked.
+- **What is refused:** each of those writes on a read-only connection or in
+  a protected environment. The check is in the tool's runner, where the
+  work is started, and is made again when the question is answered. A SQL
+  step that only reads has a session opened read-only.
+- **A secret never goes on a command line:** a shell step that a variable
+  gives a `secret:` reference is refused.
+- **A restart takes a name**, letters, digits, `_`, `.` and `-` only, never
+  something the engine's command could read as an option.
+- **Results** pass the vault's redactor before they are cut and shown, and
+  are in memory only.
+- **The audit log** has each write, refused ones too: a statement with its
+  values masked, a command by its program only, a request by its method,
+  host and path.
+
+## Addendum (2026-12-30): a mail drawn as a page (FEAT-0241, ADR-046)
+
+Email's Width View draws a mail's own HTML, which a stranger wrote. It may
+be looked at and nothing more: no script, form, frame, link, window,
+download or fetch. The policy sent with the page, the view's own settings
+and a browser process without a network each refuse on their own. It
+shares nothing with the Browser activity, runs in private mode in
+`HyperStackData/cache/mail-view`, and starts only from its own button. A
+refused address is not logged, since it may carry a token.
+
+## Addendum (2026-12-31): a deleted item's secrets leave the vault (BUG-0231)
+
+- A vault entry lives as long as something names it. A connection's
+  entries go with the connection (FEAT-0262); since BUG-0231 an API
+  Client request's, folder's or collection's go with it too, once its
+  Undo is over, unless another request, folder or collection of the
+  workspace still names them.
+- A locked vault is never written to and nothing is forgotten: the
+  entries are removed after the vault is unlocked.
+- An imported connection brings no secret: the DBeaver import
+  (FEAT-0264) reads `data-sources.json` only, takes no password from
+  it, and never opens DBeaver's `credentials-config.json`.
+
+## Addendum (2026-12-31): a repository's own filter commands wait for trust (BUG-0221)
+
+- `filter.<name>.clean`, `.smudge` and `.process` named by a repository's
+  own config (`.git/config`, what it includes, and a worktree's config)
+  are commands git runs when it compares, stages or checks out a file. A
+  repository received as a zip or opened from a share brings them along.
+  Filters from the user's own global or system config (Git LFS set up
+  for the account) are the user's and are not asked about.
+- Until the repository is trusted, every git the app starts there turns
+  those filters off (`-c filter.<name>.clean=` and so on), so opening,
+  comparing and reading history run nothing. A file under such a filter
+  can show as changed meanwhile.
+- The verbs that would write a file or the index without the filter -
+  stage, commit, checkout, switch, restore, reset, stash, merge, rebase,
+  pull, cherry-pick, revert, apply, bisect, worktree, submodule - are
+  refused until then. They are not run with the filter off, because an
+  encrypted file would then be committed in plain text.
+- The Git activity and the Editor's Commit column show a bar over such a
+  repository; **Review Commands** lists each config key with its command,
+  and **Trust Repository** keeps the answer in `settings.toml`
+  (`git.trusted_repos`: the folder and the commands). Another or a
+  changed command is another question.
+- The commands are read with `git config`, which runs nothing, and read
+  again when the config file's time or size changes. A file it includes
+  that changes on its own is seen at the next start.
+- Not covered: a git the user starts themself in a terminal.
+
+## Addendum (2026-12-31): the trust question covers every command a repository names (BUG-0232)
+
+This replaces the list of what is asked about and what waits in the
+addendum above; the rest of it stands.
+
+- **Asked about**, when the repository's own config (or what it
+  includes, or a worktree's config) names them: `filter.*` commands,
+  `core.sshCommand`, `core.hooksPath`, `core.editor`, `sequence.editor`,
+  `core.askPass`, `core.gitProxy`, credential helpers, `gpg.*.program`,
+  `merge.*.driver`, `mergetool.*.cmd`, `diff.external`, `diff.*.command`
+  and `.textconv`, `remote.*.uploadpack`, `.receivepack` and `.vcs`, and
+  `submodule.*.update`. And every script in its hooks folder that is
+  not a `.sample` - `.git/hooks`, or where `core.hooksPath` points.
+- **A hook is shown** by its name, its size and a mark of its text, not
+  its text. One that is added, removed or written again is another
+  question, as is any changed command.
+- **Before the answer only reads are run**: status, diff, log, show,
+  blame, the lists of branches, tags, remotes and stashes, and reading
+  and writing config. Each has the filters turned off by name, hooks
+  turned off (`core.hooksPath` at a folder that is not there) and
+  `log.showSignature` off; a `diff` is run only with `--no-ext-diff`.
+- **Everything else is refused**, not run without its commands: stage,
+  commit, checkout, merge, rebase, stash, tag, fetch, pull, push, clean,
+  reset and the rest. A write would go without its filter or hook, and
+  a fetch, push, signed commit or merge would run the ssh command,
+  helper, signing program or driver the repository names.
+- A repository whose hooks were installed by a tool the user runs
+  (Git LFS, husky, pre-commit) is asked about once, like any other.
+- The mark of a hook is not a cryptographic hash: it tells a changed
+  script from an unchanged one, which is what the question needs.

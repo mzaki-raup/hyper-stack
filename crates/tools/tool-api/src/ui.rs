@@ -1456,19 +1456,116 @@ fn name_row(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
     });
 }
 
+/// The toast a delete leaves, with Undo (FEAT-0262).
+fn told_deleted(cx: &mut ToolContext, name: &str, token: &str) {
+    cx.toast_undo(
+        cx.services.i18n.t_args("api-deleted", &[("name", name)]),
+        "api",
+        format!("api.undo:{token}"),
+    );
+}
+
+/// Undo on a delete's toast: the request or folder goes back to its
+/// row, a collection back to its file. Run by whichever API tab is at
+/// hand; its collections are read again first, so what it writes is
+/// what is on disk plus the item.
+pub(crate) fn undo_delete(t: &mut ApiTool, token: &str, cx: &mut ToolContext) {
+    let Some(held) = crate::undo::take(token) else {
+        return;
+    };
+    let dir = t.collections_dir();
+    Collection::forget_kept(&dir);
+    t.collections = Collection::load_all(&dir);
+    let (collection, name, placed) = match held {
+        crate::undo::Held::Item {
+            collection,
+            parent,
+            index,
+            item,
+        } => {
+            let name = item.name().to_string();
+            let placed = t
+                .collections
+                .iter_mut()
+                .find(|c| c.id == collection)
+                .is_some_and(|c| {
+                    // A folder deleted since: the collection's root.
+                    let parent = parent.filter(|p| c.items_mut(Some(p)).is_some());
+                    c.insert_at(parent.as_deref(), index, item)
+                });
+            (collection, name, placed)
+        }
+        crate::undo::Held::Collection(c) => {
+            let (id, name) = (c.id.clone(), c.name.clone());
+            let fresh = !t.collections.iter().any(|x| x.id == id);
+            if fresh {
+                t.collections.push(c);
+            }
+            (id, name, fresh)
+        }
+    };
+    if placed && t.save_collection(&collection, cx) {
+        Collection::forget_kept(&dir);
+        t.collections = Collection::load_all(&dir);
+        cx.toast(
+            ToastLevel::Success,
+            cx.services.i18n.t_args("api-restored", &[("name", &name)]),
+        );
+    } else {
+        cx.toast(
+            ToastLevel::Warning,
+            cx.services
+                .i18n
+                .t_args("api-restore-gone", &[("name", &name)]),
+        );
+    }
+}
+
+/// Keep `held` for its Undo, and when that is over delete the secrets
+/// it leaves behind (BUG-0231), off the UI thread.
+fn hold(t: &ApiTool, cx: &ToolContext, held: crate::undo::Held) {
+    let home = crate::undo::Home {
+        dir: t.collections_dir(),
+        vault: cx.services.secrets.clone(),
+    };
+    crate::undo::hold(held, home);
+    let runtime = cx.services.runtime.clone();
+    cx.services.runtime.spawn(async move {
+        tokio::time::sleep(crate::undo::HELD_FOR + std::time::Duration::from_secs(1)).await;
+        let _ = runtime.spawn_blocking(crate::undo::settle).await;
+    });
+}
+
 /// The confirmed Delete: a request or folder (`Some(id)`) or the whole
 /// collection (`None`).
 fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext) {
     match item {
         Some(id) => {
-            let gone = t
+            let removed = t
                 .collections
                 .iter_mut()
                 .find(|x| x.id == c)
-                .and_then(|col| col.remove(id))
-                .map(|it| it.request_ids())
+                .and_then(|col| col.remove_at(id));
+            let gone = removed
+                .as_ref()
+                .map(|(_, _, it)| it.request_ids())
                 .unwrap_or_default();
-            t.save_collection(c, cx);
+            // Only what was written as deleted is offered back.
+            if t.save_collection(c, cx)
+                && let Some((parent, index, item)) = removed
+            {
+                told_deleted(cx, item.name(), id);
+                hold(
+                    t,
+                    cx,
+                    crate::undo::Held::Item {
+                        collection: c.to_string(),
+                        parent,
+                        index,
+                        item,
+                    },
+                );
+            }
             // The tabs of the request, or of every request in the folder,
             // go with it (BUG-0139).
             for r in gone {
@@ -1491,8 +1588,13 @@ fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext
             }
         }
         None => {
-            let _ = std::fs::remove_file(Collection::path(&t.collections_dir(), c));
+            let removed = std::fs::remove_file(Collection::path(&t.collections_dir(), c)).is_ok();
             Collection::forget_kept(&t.collections_dir());
+            if removed && let Some(col) = t.collections.iter().find(|x| x.id == c) {
+                told_deleted(cx, &col.name, c);
+                let held = crate::undo::Held::Collection(col.clone());
+                hold(t, cx, held);
+            }
             t.collections.retain(|x| x.id != c);
             if t.state_collection().as_deref() == Some(c) {
                 t.new_request();
@@ -1858,6 +1960,20 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                 });
                 ui.close();
             }
+            ui.menu_button(format!("{} {}", ph::CODE, s.t("api-copy-code")), |ui| {
+                ui.spacing_mut().item_spacing.y = form::MENU_ROW_GAP;
+                for lang in crate::codegen::Lang::ALL {
+                    let mark = form::Mark::image(egui::Image::new(hs_ui::fileicons::for_file(
+                        lang.file(),
+                    )));
+                    if ui.button((mark.atom(), lang.name())).clicked() {
+                        cx.actions.push(hs_core::tool::Action::RunCommand {
+                            id: lang.command().into(),
+                        });
+                        ui.close();
+                    }
+                }
+            });
             if ui
                 .button(format!(
                     "{} {}",
@@ -1965,7 +2081,9 @@ fn examples_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme)
                     ui.add(form::line_edit(&mut e.name).desired_width(w));
                 }
                 1 => {
-                    ui.add(egui::DragValue::new(&mut e.status).range(100..=599));
+                    ui.add(hs_ui::scroll::Wheel(
+                        egui::DragValue::new(&mut e.status).range(100..=599),
+                    ));
                 }
                 2 => {
                     ui.label(human_size(e.body.len()));
@@ -2416,6 +2534,24 @@ fn auth_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     auth_editor(&mut t.request.auth, ui, s, theme, "api-auth");
 }
 
+/// A secret of the authentication form (BUG-0205): one the vault holds is
+/// only named, with Replace to type another; a variable stays readable and
+/// anything else typed is masked.
+fn auth_secret(ui: &mut egui::Ui, s: &Services, theme: &Theme, value: &mut String, hint: &str) {
+    if crate::model::is_vault_ref(value) {
+        form::centred_row(ui, |ui| {
+            ui.label(format!("{} {}", ph::LOCK_KEY, s.t("api-auth-in-vault")));
+            if form::button(ui, theme, ph::PENCIL_SIMPLE, &s.t("api-auth-replace")).clicked() {
+                value.clear();
+            }
+        });
+    } else if value.starts_with("{{") {
+        form::text_field(ui, value, hint);
+    } else {
+        form::secret_field(ui, value, hint, 360.0);
+    }
+}
+
 /// The authentication form, for a request and for a collection.
 fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id: &str) {
     hs_ui::form::centred_row(ui, |ui| {
@@ -2435,12 +2571,12 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
             form::text_field(ui, &mut a.username, "");
             ui.end_row();
             form::label(ui, &s.t("api-auth-pass"));
-            form::secret_field(ui, &mut a.password, "{{password}}", 360.0);
+            auth_secret(ui, s, theme, &mut a.password, "{{password}}");
             ui.end_row();
         }
         AuthKind::Bearer => {
             form::label(ui, &s.t("api-auth-token"));
-            form::text_field(ui, &mut a.token, "{{token}}");
+            auth_secret(ui, s, theme, &mut a.token, "{{token}}");
             ui.end_row();
         }
         AuthKind::ApiKey => {
@@ -2448,7 +2584,7 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
             form::text_field(ui, &mut a.key, "X-API-Key");
             ui.end_row();
             form::label(ui, &s.t("api-auth-value"));
-            form::text_field(ui, &mut a.value, "{{api_key}}");
+            auth_secret(ui, s, theme, &mut a.value, "{{api_key}}");
             ui.end_row();
             form::label(ui, &s.t("api-auth-add-to"));
             ui.horizontal(|ui| {
@@ -2496,19 +2632,19 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
             form::text_field(ui, &mut a.client_id, "{{client_id}}");
             ui.end_row();
             form::label(ui, &s.t("api-auth-client-secret"));
-            form::secret_field(ui, &mut a.client_secret, "{{client_secret}}", 360.0);
+            auth_secret(ui, s, theme, &mut a.client_secret, "{{client_secret}}");
             ui.end_row();
             if a.grant == "password" {
                 form::label(ui, &s.t("api-auth-user"));
                 form::text_field(ui, &mut a.username, "");
                 ui.end_row();
                 form::label(ui, &s.t("api-auth-pass"));
-                form::secret_field(ui, &mut a.password, "{{password}}", 360.0);
+                auth_secret(ui, s, theme, &mut a.password, "{{password}}");
                 ui.end_row();
             }
             if a.grant == "refresh_token" {
                 form::label(ui, &s.t("api-auth-refresh-token"));
-                form::secret_field(ui, &mut a.token, "{{refresh_token}}", 360.0);
+                auth_secret(ui, s, theme, &mut a.token, "{{refresh_token}}");
                 ui.end_row();
             }
             form::label(ui, &s.t("api-auth-scope"));
@@ -2535,10 +2671,10 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
             form::text_field(ui, &mut a.access_key, "{{aws_access_key_id}}");
             ui.end_row();
             form::label(ui, &s.t("api-auth-secret-key"));
-            form::secret_field(ui, &mut a.secret_key, "{{aws_secret_access_key}}", 360.0);
+            auth_secret(ui, s, theme, &mut a.secret_key, "{{aws_secret_access_key}}");
             ui.end_row();
             form::label(ui, &s.t("api-auth-session-token"));
-            form::secret_field(ui, &mut a.session_token, "", 360.0);
+            auth_secret(ui, s, theme, &mut a.session_token, "");
             ui.end_row();
             form::label(ui, &s.t("api-auth-region"));
             form::text_field(ui, &mut a.region, "us-east-1");
@@ -2549,6 +2685,7 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
         }
         _ => {}
     });
+    ui.add_space(form::ROW_GAP);
     form::hint(
         ui,
         theme,
@@ -2703,6 +2840,9 @@ fn insert_library_directive(target: &mut String, name: &str) {
     };
 }
 
+/// The response's Compare tab, by its place in the row.
+pub(crate) const COMPARE_TAB: usize = 5;
+
 fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     let resp_tab = t.state.resp_tab;
     let mut new_tab = None;
@@ -2811,6 +2951,7 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
                     (ph::COOKIE, "api-resp-cookies", cookies),
                     (ph::CHECK_SQUARE, "api-resp-tests", last.tests.len()),
                     (ph::TERMINAL, "api-resp-console", last.logs.len()),
+                    (ph::ARROWS_LEFT_RIGHT, "api-resp-compare", 0),
                 ]
                 .iter()
                 .enumerate()
@@ -2835,7 +2976,7 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
                             egui::Grid::new("api-resp-headers")
                                 .striped(true)
                                 .num_columns(2)
-                                .min_row_height(hs_ui::table::ROW_HEIGHT)
+                                .min_row_height(hs_ui::table::row_height())
                                 .show(ui, |ui| {
                                     for (k, v) in &ex.headers {
                                         ui.label(egui::RichText::new(k).monospace().strong());
@@ -2896,6 +3037,7 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
                             }
                         });
                 }
+                COMPARE_TAB => crate::compare_tab::show(&mut t.answers, &t.request, ui, s, theme),
                 _ => console(ui, theme, &last.logs, &last.log_levels),
             }
         }
@@ -3913,8 +4055,7 @@ pub(crate) fn manage_tab(
     if variables_changed {
         t.save_collection(cid, cx);
     }
-    if save {
-        t.save_collection(cid, cx);
+    if save && t.save_collection(cid, cx) {
         cx.toast(ToastLevel::Success, s.t("api-manage-saved"));
     }
 }

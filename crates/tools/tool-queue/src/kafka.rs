@@ -223,6 +223,7 @@ impl Driver for Kafka {
             delete: false,
             bindings: false,
             peek_from: true,
+            send_back: false,
         }
     }
 
@@ -266,6 +267,7 @@ impl Driver for Kafka {
                         .unwrap_or_else(|| "—".into()),
                 ],
                 depth: messages,
+                settings: vec![("queue-col-partitions", parts.len().to_string())],
             });
         }
         Ok(Listing {

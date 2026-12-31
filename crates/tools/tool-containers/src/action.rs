@@ -49,6 +49,16 @@ pub enum Action {
 }
 
 impl Action {
+    /// The verb and object of a write; `None` for an image change, which
+    /// is previewed as an apply first.
+    pub fn written(&self) -> Option<(&'static str, String)> {
+        match self {
+            Action::Scale { kind, name, .. } => Some(("scale", format!("{kind}/{name}"))),
+            Action::Restart { kind, name, .. } => Some(("restart", format!("{kind}/{name}"))),
+            Action::SetImage { .. } => None,
+        }
+    }
+
     /// The object it is about, for the confirmation.
     pub fn what(&self) -> String {
         match self {

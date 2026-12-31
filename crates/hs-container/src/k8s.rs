@@ -219,6 +219,8 @@ pub struct EventRow {
     pub message: String,
     pub count: i32,
     pub age: String,
+    /// When it last happened, in Unix seconds.
+    pub at: Option<i64>,
     pub warning: bool,
 }
 
@@ -626,8 +628,18 @@ pub async fn nodes(client: &Client) -> Result<Vec<NodeRow>> {
 /// nearly useless, because the reason anyone opens it is "what just
 /// happened".
 pub async fn events(client: &Client, ns: &str) -> Result<Vec<EventRow>> {
+    event_rows(client, ns, ListParams::default()).await
+}
+
+/// One pod's events, newest first.
+pub async fn pod_events(client: &Client, ns: &str, pod: &str) -> Result<Vec<EventRow>> {
+    let of = format!("involvedObject.kind=Pod,involvedObject.name={pod}");
+    event_rows(client, ns, ListParams::default().fields(&of)).await
+}
+
+async fn event_rows(client: &Client, ns: &str, which: ListParams) -> Result<Vec<EventRow>> {
     let api: Api<Event> = scoped(client, ns);
-    let list = api.list(&ListParams::default()).await.map_err(classify)?;
+    let list = api.list(&which).await.map_err(classify)?;
     let mut rows: Vec<(i64, EventRow)> = list
         .iter()
         .map(|e| {
@@ -652,6 +664,7 @@ pub async fn events(client: &Client, ns: &str) -> Result<Vec<EventRow>> {
                     message: e.message.clone().unwrap_or_default(),
                     count: e.count.unwrap_or(1),
                     age: when.map(|_| short_age(secs)).unwrap_or_default(),
+                    at: when.map(|t| t.0.as_second()),
                 },
             )
         })
@@ -853,6 +866,33 @@ pub async fn log_stream(
         ..Default::default()
     };
     api.log_stream(pod, &params).await.map_err(classify)
+}
+
+pub async fn pod(client: &Client, ns: &str, name: &str) -> Result<Pod> {
+    let api: Api<Pod> = scoped(client, ns);
+    api.get(name).await.map_err(classify)
+}
+
+/// The end of a container's log: of the run `before` this one, or of the
+/// one there is.
+pub async fn log_before(
+    client: &Client,
+    ns: &str,
+    pod: &str,
+    container: &str,
+    before: bool,
+    tail: i64,
+    most_bytes: i64,
+) -> Result<String> {
+    let api: Api<Pod> = scoped(client, ns);
+    let params = kube::api::LogParams {
+        container: Some(container.to_string()),
+        previous: before,
+        tail_lines: Some(tail),
+        limit_bytes: Some(most_bytes),
+        ..Default::default()
+    };
+    api.logs(pod, &params).await.map_err(classify)
 }
 
 /// Scale a workload. `kind` is the row's own kind.
@@ -1290,6 +1330,162 @@ where
         Api::all(client.clone())
     } else {
         Api::namespaced(client.clone(), ns.trim())
+    }
+}
+
+/// A namespace's workloads, services and ingresses and how they are wired,
+/// for a diagram (docs/tools/graphics.md, FEAT-0259). A pod's environment
+/// is not among it.
+#[derive(Debug, Clone, Default)]
+pub struct Wiring {
+    pub workloads: Vec<WiredWorkload>,
+    pub services: Vec<WiredService>,
+    pub ingresses: Vec<WiredIngress>,
+    /// The kinds this account may not list, which are missing.
+    pub refused: Vec<&'static str>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WiredWorkload {
+    pub kind: &'static str,
+    pub name: String,
+    pub images: Vec<String>,
+    /// Its pods' labels, which a service picks by.
+    pub labels: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WiredService {
+    pub name: String,
+    pub ports: String,
+    pub selector: BTreeMap<String, String>,
+}
+
+impl WiredService {
+    /// Whether it sends to this workload's pods. A service with no selector
+    /// sends to none we can name.
+    pub fn picks(&self, w: &WiredWorkload) -> bool {
+        !self.selector.is_empty() && (self.selector.iter()).all(|(k, v)| w.labels.get(k) == Some(v))
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WiredIngress {
+    pub name: String,
+    pub hosts: Vec<String>,
+    /// The path, and the service it goes to.
+    pub paths: Vec<(String, String)>,
+}
+
+fn wired(
+    kind: &'static str,
+    name: String,
+    template: Option<&k8s_openapi::api::core::v1::PodTemplateSpec>,
+) -> WiredWorkload {
+    let labels = template.and_then(|t| t.metadata.as_ref()?.labels.clone());
+    WiredWorkload {
+        kind,
+        name,
+        images: images_of(template.and_then(|t| t.spec.as_ref())),
+        labels: labels.unwrap_or_default(),
+    }
+}
+
+fn wired_ingress(i: &k8s_openapi::api::networking::v1::Ingress) -> WiredIngress {
+    let spec = i.spec.clone().unwrap_or_default();
+    let mut out = WiredIngress {
+        name: i.name_any(),
+        ..Default::default()
+    };
+    if let Some(s) = spec.default_backend.and_then(|b| b.service) {
+        out.paths.push((String::new(), s.name));
+    }
+    for rule in spec.rules.unwrap_or_default() {
+        out.hosts.extend(rule.host);
+        for p in rule.http.map(|h| h.paths).unwrap_or_default() {
+            if let Some(s) = p.backend.service {
+                out.paths.push((p.path.unwrap_or_default(), s.name));
+            }
+        }
+    }
+    out
+}
+
+/// Read what [`Wiring`] holds. A kind the account may not list is named in
+/// `refused`; when none can be, that is the error.
+pub async fn wiring(client: &Client, ns: &str) -> Result<Wiring> {
+    let all = ListParams::default();
+    let deployments: Api<Deployment> = scoped(client, ns);
+    let stateful: Api<StatefulSet> = scoped(client, ns);
+    let daemons: Api<DaemonSet> = scoped(client, ns);
+    let services: Api<Service> = scoped(client, ns);
+    let ingresses: Api<k8s_openapi::api::networking::v1::Ingress> = scoped(client, ns);
+    let mut out = Wiring::default();
+    let mut last = None;
+    match deployments.list(&all).await {
+        Ok(l) => out.workloads.extend(l.iter().map(|d| {
+            wired(
+                "Deployment",
+                d.name_any(),
+                d.spec.as_ref().map(|s| &s.template),
+            )
+        })),
+        Err(e) => {
+            out.refused.push("Deployment");
+            last = Some(e);
+        }
+    }
+    match stateful.list(&all).await {
+        Ok(l) => out.workloads.extend(l.iter().map(|d| {
+            wired(
+                "StatefulSet",
+                d.name_any(),
+                d.spec.as_ref().map(|s| &s.template),
+            )
+        })),
+        Err(e) => {
+            out.refused.push("StatefulSet");
+            last = Some(e);
+        }
+    }
+    match daemons.list(&all).await {
+        Ok(l) => out.workloads.extend(l.iter().map(|d| {
+            wired(
+                "DaemonSet",
+                d.name_any(),
+                d.spec.as_ref().map(|s| &s.template),
+            )
+        })),
+        Err(e) => {
+            out.refused.push("DaemonSet");
+            last = Some(e);
+        }
+    }
+    match services.list(&all).await {
+        Ok(l) => out.services.extend(l.iter().map(|s| {
+            WiredService {
+                name: s.name_any(),
+                ports: service_ports(s),
+                selector: (s.spec.as_ref())
+                    .and_then(|x| x.selector.clone())
+                    .unwrap_or_default(),
+            }
+        })),
+        Err(e) => {
+            out.refused.push("Service");
+            last = Some(e);
+        }
+    }
+    match ingresses.list(&all).await {
+        Ok(l) => out.ingresses.extend(l.iter().map(wired_ingress)),
+        Err(e) => {
+            out.refused.push("Ingress");
+            last = Some(e);
+        }
+    }
+    match last {
+        Some(e) if out.refused.len() == 5 => Err(classify(e)),
+        _ => Ok(out),
     }
 }
 

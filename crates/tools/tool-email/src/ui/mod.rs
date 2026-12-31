@@ -2,6 +2,7 @@
 //! on the home tab, the saved servers in the sidebar, and one tab per
 //! server with its header band, toolbar, list and message column.
 
+mod compare;
 mod dashboard;
 mod list;
 mod message;
@@ -110,6 +111,8 @@ pub struct EmailTool {
     read_only: bool,
     /// A confirmation waiting for its answer.
     dialog: Option<writes::Dialog>,
+    /// The open message beside another (FEAT-0241).
+    comparing: Option<compare::CompareDialog>,
     /// Writes their Jobs have finished, for the toast and the re-list.
     done: writes::Done,
     /// Live (§4.5): re-list on Settings → Email's timer while the tab is
@@ -162,6 +165,7 @@ impl EmailTool {
             unlocked: false,
         };
         self.dialog = None;
+        self.comparing = None;
         self.read_note_given = false;
         self.conn_name = name;
         self.kind = kind.clone();
@@ -474,6 +478,15 @@ impl Tool for EmailTool {
         writes::drain(self, cx);
         writes::live(self, ui.ctx(), cx.services);
         writes::dialogs(self, ui.ctx(), cx);
+        if let Some(c) = &mut self.comparing {
+            let s = cx.services;
+            let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
+            let provider = self.session.as_ref().and_then(Session::provider);
+            let names = [self.list.product.as_str(), self.list.server.as_str()];
+            if !c.show(ui.ctx(), s, &theme, provider, names) {
+                self.comparing = None;
+            }
+        }
         let (mut content, assistant_rect) =
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         tab::body(self, &mut content, cx);

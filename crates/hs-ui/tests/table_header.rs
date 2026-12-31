@@ -21,7 +21,7 @@ fn a_tables_header_stands_a_band_above_its_first_row() {
             theme: &theme,
             columns: &cols,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: "Copy Row",
             built_in_menu: true,
@@ -35,7 +35,7 @@ fn a_tables_header_stands_a_band_above_its_first_row() {
     let header = harness.get_by_label("Name").rect();
     let cell = harness.get_by_label("a.txt").rect();
     assert!(
-        cell.top() - header.top() >= hs_ui::table::HEADER_HEIGHT - 1.0,
+        cell.top() - header.top() >= hs_ui::table::header_height() - 1.0,
         "the first row starts a header's height below the column name \
          (header {header:?}, cell {cell:?})"
     );
@@ -62,7 +62,7 @@ fn an_item_and_value_list_is_two_columns_and_no_header() {
         "the names line up in one column ({name:?} then {next:?})"
     );
     assert!(
-        next.top() - name.top() >= hs_ui::table::ROW_HEIGHT - 1.0,
+        next.top() - name.top() >= hs_ui::table::row_height() - 1.0,
         "each pair gets a table row's height ({name:?} then {next:?})"
     );
 }
@@ -80,7 +80,7 @@ fn the_built_in_row_menu_has_a_glyph_on_copy_row() {
             theme: &theme,
             columns: &cols,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: "Copy Row",
             built_in_menu: true,

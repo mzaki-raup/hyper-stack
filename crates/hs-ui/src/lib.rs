@@ -2,9 +2,12 @@
 
 pub mod ai_assistant;
 pub mod badge;
+pub mod chart;
 pub mod dashboard;
 pub mod datefield;
+pub mod density;
 pub mod dialog;
+pub mod diffview;
 pub mod drops;
 pub mod emoji;
 pub mod env_banner;
@@ -22,6 +25,8 @@ pub mod mic;
 pub mod palette;
 pub mod palette8;
 pub mod reorder;
+pub mod repo_trust;
+pub mod scroll;
 pub mod stripe;
 pub mod table;
 pub mod tabs;

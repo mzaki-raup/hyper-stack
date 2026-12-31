@@ -559,7 +559,14 @@ fn events_json(pre: &str, post: &str) -> Value {
 }
 
 fn auth_json(a: &Auth) -> Option<Value> {
-    let param = |key: &str, value: &str| json!({ "key": key, "value": value, "type": "string" });
+    let param = |key: &str, value: &str| {
+        // A reference says nothing outside this vault.
+        let value = match crate::model::is_vault_ref(value) {
+            true => "",
+            false => value,
+        };
+        json!({ "key": key, "value": value, "type": "string" })
+    };
     Some(match a.kind {
         AuthKind::Inherit => return None,
         AuthKind::None => json!({ "type": "noauth" }),

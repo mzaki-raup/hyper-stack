@@ -21,6 +21,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::compare::{Compared, Departs};
 use crate::driver::{self, Job, ParamKind, Run, RunState};
 use crate::profile::{AutomationFields, ProfileError};
 use crate::runner::{self, Cmd, Shared, Status};
@@ -83,6 +84,8 @@ pub enum Detail {
     Log,
     Run,
     Queue,
+    /// A run that did not pass beside the last good one (FEAT-0252).
+    Compare,
 }
 
 /// The Run form's values, for the job they were filled for.
@@ -133,6 +136,8 @@ pub struct AutomationTool {
     jobs_table: TableState,
     runs_table: TableState,
     queue_table: TableState,
+    /// The comparison's three tables: the runs, parameters, commits.
+    compare_tables: [TableState; 3],
     last_poll: Option<Instant>,
     last_log_poll: Option<Instant>,
     run_values: RunValues,
@@ -207,6 +212,222 @@ fn log_line(ui: &mut egui::Ui, theme: &Theme, l: &crate::logfmt::Line) {
     ui.add(egui::Label::new(text).selectable(true).extend());
 }
 
+/// Whether a run ended in a way worth asking what changed.
+fn comparable(state: &RunState) -> bool {
+    matches!(
+        state,
+        RunState::Failure | RunState::Unstable | RunState::Cancelled
+    )
+}
+
+/// A table of the comparison, as tall as its rows up to a bound.
+fn small_table(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    columns: &[ColumnSpec],
+    rows: &[Vec<String>],
+    state: &mut TableState,
+) {
+    let copy = s.t("table-copy-row");
+    let table = DataTable {
+        theme,
+        columns,
+        rows,
+        row_height: hs_ui::table::row_height(),
+        show_filter: false,
+        copy_row_label: &copy,
+        built_in_menu: true,
+        row_icons: None,
+        empty_hint: None,
+    };
+    let row = hs_ui::table::row_height() + ui.spacing().item_spacing.y;
+    let height = hs_ui::table::header_height() + (rows.len() as f32 + 1.0) * row;
+    let size = egui::vec2(ui.available_width(), height.min(280.0));
+    ui.push_id(columns.len(), |ui| {
+        ui.allocate_ui(size, |ui| table.show(ui, state));
+    });
+}
+
+/// A failed run beside the last good one: the two runs, their parameters,
+/// the commits between them, and where the logs part.
+fn compared(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    bad: &Run,
+    c: &Compared,
+    [runs, params, commits]: &mut [TableState; 3],
+) {
+    let good = &c.good;
+    let why = |ui: &mut egui::Ui, e: &str| form::hint(ui, theme, &hs_core::fmt::sentence(e));
+    let args = [("run", bad.number.as_str()), ("good", good.number.as_str())];
+    ui.add(egui::Label::new(s.i18n.t_args("automation-compare-with", &args)).wrap());
+    ui.add_space(form::ROW_GAP);
+    let short = |r: &str| r.chars().take(12).collect::<String>();
+    let of = |r: &Run, revision: &str| {
+        [
+            s.t(r.state.key()),
+            r.started_ms.map(driver::time_ms).unwrap_or_default(),
+            r.duration_ms.map(driver::duration).unwrap_or_default(),
+            r.reference.clone(),
+            short(revision),
+            r.who.clone(),
+        ]
+    };
+    let names = [
+        "automation-col-status",
+        "automation-col-started",
+        "automation-col-duration",
+        "automation-col-ref",
+        "automation-compare-commit",
+        "automation-col-who",
+    ];
+    let (a, b) = (of(good, &c.revisions.0), of(bad, &c.revisions.1));
+    let rows: Vec<Vec<String>> = (names.iter().zip(a).zip(b))
+        .filter(|((_, a), b)| !(a.is_empty() && b.is_empty()))
+        .map(|((name, a), b)| vec![s.t(name), a, b])
+        .collect();
+    let columns = [
+        ColumnSpec::new("", 110.0),
+        ColumnSpec::new(good.number.as_str(), 160.0),
+        ColumnSpec::new(bad.number.as_str(), 160.0),
+    ];
+    small_table(ui, theme, s, &columns, &rows, runs);
+
+    form::subsection(ui, theme, &s.t("automation-compare-log"));
+    match &c.log {
+        Err(e) => why(ui, e),
+        Ok(d) => {
+            log_parts(ui, theme, s, d);
+            if c.cut {
+                form::hint(ui, theme, &s.t("automation-compare-cut"));
+            }
+        }
+    }
+
+    form::subsection(ui, theme, &s.t("automation-compare-params"));
+    match &c.params {
+        Err(e) => why(ui, e),
+        Ok(p) if p.differ.is_empty() => {
+            let key = if p.same == 0 {
+                "automation-compare-no-params"
+            } else {
+                "automation-compare-same-params"
+            };
+            form::hint(ui, theme, &s.t(key));
+        }
+        Ok(p) => {
+            let none = || s.t("automation-compare-not-set");
+            let rows: Vec<Vec<String>> = p
+                .differ
+                .iter()
+                .map(|p| {
+                    vec![
+                        p.name.clone(),
+                        p.good.clone().unwrap_or_else(none),
+                        p.bad.clone().unwrap_or_else(none),
+                    ]
+                })
+                .collect();
+            let columns = [
+                ColumnSpec::new(s.t("automation-compare-param"), 160.0),
+                ColumnSpec::new(good.number.as_str(), 160.0),
+                ColumnSpec::new(bad.number.as_str(), 160.0),
+            ];
+            ui.push_id("params", |ui| {
+                small_table(ui, theme, s, &columns, &rows, params);
+            });
+        }
+    }
+
+    form::subsection(ui, theme, &s.t("automation-compare-commits"));
+    match &c.commits {
+        Err(e) => why(ui, e),
+        Ok(list) if list.is_empty() => {
+            let (a, b) = &c.revisions;
+            let same = !a.is_empty() && a == b;
+            form::hint(
+                ui,
+                theme,
+                &s.t(if same {
+                    "automation-compare-no-commits"
+                } else {
+                    "automation-compare-none-listed"
+                }),
+            );
+        }
+        Ok(list) => {
+            let rows: Vec<Vec<String>> = list
+                .iter()
+                .map(|c| vec![short(&c.id), c.title.clone(), c.who.clone()])
+                .collect();
+            let columns = [
+                ColumnSpec::new(s.t("automation-compare-commit"), 110.0),
+                ColumnSpec::new(s.t("automation-compare-message"), 260.0),
+                ColumnSpec::new(s.t("automation-col-who"), 110.0),
+            ];
+            ui.push_id("commits", |ui| {
+                small_table(ui, theme, s, &columns, &rows, commits);
+            });
+        }
+    }
+}
+
+/// Where the logs part: the failed run's lines with the one that departs
+/// marked, and what the good run wrote there.
+fn log_parts(ui: &mut egui::Ui, theme: &Theme, s: &Services, d: &Departs) {
+    let well = |ui: &mut egui::Ui, id: &str, lines: &[crate::logfmt::Line], at: Option<usize>| {
+        let mono = egui::TextStyle::Monospace.resolve(ui.style());
+        let row = ui.fonts_mut(|f| f.row_height(&mono)) + 2.0;
+        let height = (lines.len() as f32 * (row + 2.0)).clamp(40.0, 200.0);
+        form::well(ui, theme, Some(height), |ui| {
+            egui::ScrollArea::both()
+                .id_salt(("automation-compare-log", id))
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (i, l) in lines.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let here = at == Some(i);
+                            let mark = if here { ph::ARROW_RIGHT } else { " " };
+                            let mark = egui::RichText::new(mark).color(theme.error);
+                            ui.add_sized([16.0, row], egui::Label::new(mark));
+                            log_line(ui, theme, l);
+                        });
+                    }
+                });
+        });
+    };
+    let (good, says) = match d {
+        Departs::Nowhere => {
+            form::hint(ui, theme, &s.t("automation-compare-log-same"));
+            return;
+        }
+        Departs::At {
+            line,
+            bad,
+            at,
+            good,
+        } => {
+            ui.label(s.t("automation-compare-log-first"));
+            let line = egui::RichText::new(line).monospace().color(theme.error);
+            ui.add(egui::Label::new(line).selectable(true).truncate());
+            ui.add_space(form::PANE_GAP);
+            well(ui, "bad", bad, Some(*at));
+            (good, "automation-compare-log-good")
+        }
+        Departs::Stops { good } => (good, "automation-compare-log-stops"),
+    };
+    if !good.is_empty() {
+        ui.add_space(form::PANE_GAP);
+        ui.label(s.t(says));
+        ui.add_space(form::PANE_GAP);
+        well(ui, "good", good, None);
+    }
+}
+
 /// What a laid-out log was laid out from: (run, length, next offset, cut).
 type LogKey = (String, usize, u64, bool);
 
@@ -243,6 +464,7 @@ impl AutomationTool {
             jobs_table: TableState::default(),
             runs_table: TableState::default(),
             queue_table: TableState::default(),
+            compare_tables: Default::default(),
             last_poll: None,
             last_log_poll: None,
             run_values: RunValues::default(),
@@ -428,7 +650,13 @@ impl AutomationTool {
             kind,
             self.address
         );
-        self.cmd = Some(runner::spawn(&s.runtime, cfg, self.shared.clone(), log_max));
+        self.cmd = Some(runner::spawn(
+            &s.runtime,
+            cfg,
+            self.shared.clone(),
+            log_max,
+            self.audit(s),
+        ));
         self.send(Cmd::Refresh);
     }
 
@@ -494,24 +722,52 @@ impl AutomationTool {
             Detail::Queue => {
                 self.send(Cmd::Queue);
             }
+            Detail::Compare => {
+                if let Some(run) = self.run().filter(|r| comparable(&r.state)) {
+                    self.shared.lock().compare = None;
+                    self.send(Cmd::Compare(job, run));
+                }
+            }
         }
     }
 
-    fn guard(&self, cx: &mut ToolContext) -> bool {
+    /// Compare the selected run with the last good one. `false` when there
+    /// is no such run to compare.
+    fn compare(&mut self) -> bool {
+        if !self.run().is_some_and(|r| comparable(&r.state)) {
+            return false;
+        }
+        self.state.detail = Detail::Compare;
+        self.load_detail();
+        true
+    }
+
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope(
+            "automation",
+            self.state.conn_id.as_deref().unwrap_or_default(),
+        )
+    }
+
+    fn guard(&self, cx: &mut ToolContext, verb: &str, target: &str) -> bool {
         if self.read_only() {
             let key = if self.read_only_profile {
                 "automation-refused-read-only"
             } else {
                 "automation-refused-protected"
             };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+            let why = cx.services.t(key);
+            self.audit(cx.services).refused(verb, target, "", &why);
+            cx.toast(ToastLevel::Error, why);
             return false;
         }
         true
     }
 
     fn open_run_form(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) || self.job().is_none() {
+        let Some(job) = self.job() else { return };
+        if !self.guard(cx, "run", &job.name) {
             return;
         }
         self.state.detail = Detail::Run;
@@ -519,11 +775,9 @@ impl AutomationTool {
     }
 
     fn ask_cancel(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) {
-            return;
-        }
         if let (Some(job), Some(run)) = (self.job(), self.run())
             && run.state.is_active()
+            && self.guard(cx, "cancel", &job.name)
         {
             self.confirm_cancel = Some((job, run));
         }
@@ -695,6 +949,11 @@ impl Tool for AutomationTool {
                 "Automation: Open Log in Logs",
                 Some("automation.open_log"),
             ),
+            c(
+                "automation.compare",
+                "Automation: Compare with Last Good Run",
+                Some("automation.compare"),
+            ),
             c("automation.browser", "Automation: Open in Browser", None),
             c("automation.add", "Automation: Add Server", None),
             c("automation.reconnect", "Automation: Reconnect", None),
@@ -725,6 +984,12 @@ impl Tool for AutomationTool {
             }
             "automation.open_log" => {
                 self.open_log(cx);
+                true
+            }
+            "automation.compare" => {
+                if !self.compare() {
+                    cx.toast(ToastLevel::Info, cx.services.t("automation-compare-pick"));
+                }
                 true
             }
             "automation.browser" => {
@@ -1355,7 +1620,7 @@ impl AutomationTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -1392,6 +1657,12 @@ impl AutomationTool {
             for (d, icon, key, shown) in [
                 (Detail::Runs, ph::LIST_CHECKS, "automation-tab-runs", true),
                 (Detail::Log, ph::FILE_TEXT, "automation-tab-log", caps.log),
+                (
+                    Detail::Compare,
+                    ph::GIT_DIFF,
+                    "automation-tab-compare",
+                    true,
+                ),
                 (Detail::Run, ph::PLAY, "automation-tab-run", caps.run),
                 (
                     Detail::Queue,
@@ -1426,6 +1697,7 @@ impl AutomationTool {
             Detail::Log => self.log_pane(ui, theme, s, &job),
             Detail::Run => self.run_pane(ui, theme, cx, &job),
             Detail::Queue => self.queue_pane(ui, theme, s),
+            Detail::Compare => self.compare_pane(ui, theme, s, &job),
         }
     }
 
@@ -1477,7 +1749,7 @@ impl AutomationTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -1512,10 +1784,20 @@ impl AutomationTool {
         {
             let (glyph, colour) = state_glyph(&run.state, theme);
             ui.add_space(form::PANE_GAP);
-            ui.horizontal(|ui| {
+            let mut compare = false;
+            form::centred_row_wrapped(ui, |ui| {
                 ui.colored_label(colour, glyph);
                 ui.label(format!("{} · {}", run.number, s.t(run.state.key())));
+                if comparable(&run.state) {
+                    let label = s.t("automation-compare");
+                    compare = form::button(ui, theme, ph::GIT_DIFF, &label)
+                        .tip(s.t("automation-compare-tip"))
+                        .clicked();
+                }
             });
+            if compare {
+                self.compare();
+            }
             let hint = if self.shared.lock().caps.log {
                 "automation-runs-hint"
             } else {
@@ -1523,6 +1805,39 @@ impl AutomationTool {
             };
             form::hint(ui, theme, &s.t(hint));
         }
+    }
+
+    fn compare_pane(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services, job: &Job) {
+        let Some(run) = self.run().filter(|r| comparable(&r.state)) else {
+            form::note(ui, theme, ph::INFO, &s.t("automation-compare-pick"));
+            return;
+        };
+        let got = self.shared.lock().compare.clone();
+        let Some((_, got)) = got.filter(|(id, g)| *id == run.id && g.job == job.id) else {
+            form::centred_row(ui, |ui| {
+                ui.spinner();
+                ui.label(s.t("automation-compare-reading"));
+            });
+            return;
+        };
+        let c = match got.result {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                let args = [("run", run.number.as_str())];
+                let none = s.i18n.t_args("automation-compare-none", &args);
+                form::note(ui, theme, ph::INFO, &none);
+                return;
+            }
+            Err(e) => {
+                form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(&e));
+                return;
+            }
+        };
+        let tables = &mut self.compare_tables;
+        egui::ScrollArea::vertical()
+            .id_salt("automation-compare")
+            .auto_shrink([false, false])
+            .show(ui, |ui| compared(ui, theme, s, &run, &c, tables));
     }
 
     fn log_pane(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services, job: &Job) {
@@ -1731,7 +2046,7 @@ impl AutomationTool {
                 go = true;
             }
         });
-        if go && self.guard(cx) {
+        if go && self.guard(cx, "run", &job.name) {
             let values: Vec<(String, String)> = self
                 .run_values
                 .values
@@ -1793,7 +2108,7 @@ impl AutomationTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -1826,7 +2141,7 @@ impl AutomationTool {
             true,
         ) {
             hs_ui::dialog::DialogResult::Ok => {
-                if self.guard(cx) {
+                if self.guard(cx, "cancel", &job.name) {
                     self.send(Cmd::Cancel(job, run));
                 }
             }

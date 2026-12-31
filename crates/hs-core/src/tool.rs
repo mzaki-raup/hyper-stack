@@ -70,6 +70,20 @@ pub struct CommandDescriptor {
 /// diagram it built without depending on `tool-graphics`.
 pub const GRAPHICS_MIME: &str = "application/x-hyperstack-graphics";
 
+/// The `mime` of an [`OpenRequest::Text`] whose body is an [`HttpRequest`]
+/// as JSON: a request a page made, for the API client (FEAT-0257).
+pub const HTTP_REQUEST_MIME: &str = "application/x-hyperstack-http-request";
+
+/// An HTTP request as it was sent. No `Debug`: its headers can hold a token.
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+}
+
 /// A request to open something in a tool (cross-tool integration).
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpenRequest {
@@ -102,6 +116,20 @@ pub enum OpenRequest {
         connection: Option<String>,
         sql: String,
     },
+}
+
+/// What a note is about (docs/tools/scratchpad.md, FEAT-0242). Kept with the
+/// workspace's notes, so it holds names and addresses only.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct NoteSubject {
+    /// Its address, which its tool opens as an [`OpenRequest::File`].
+    pub uri: String,
+    pub title: String,
+    /// The connection it belongs to: a deleted one takes the link along.
+    pub connection: Option<String>,
+    /// The workspace file that holds it, relative to the workspace.
+    pub file: Option<String>,
 }
 
 /// Something dragged onto a tab: from the system's file manager, or from
@@ -188,6 +216,15 @@ pub enum Action {
     Toast {
         level: ToastLevel,
         text: String,
+    },
+    /// A saved item was deleted and can be put back (FEAT-0262): a
+    /// toast with Undo, which runs `command` in a tab of the activity
+    /// `factory_id` - any of its tabs, since the one that deleted the
+    /// item may have closed with it.
+    ToastUndo {
+        text: String,
+        factory_id: String,
+        command: String,
     },
     SetStatus {
         text: String,
@@ -359,6 +396,19 @@ impl ToolContext<'_> {
             text: text.into(),
         });
     }
+    /// Say an item was deleted, with Undo (see [`Action::ToastUndo`]).
+    pub fn toast_undo(
+        &mut self,
+        text: impl Into<String>,
+        factory_id: impl Into<String>,
+        command: impl Into<String>,
+    ) {
+        self.actions.push(Action::ToastUndo {
+            text: text.into(),
+            factory_id: factory_id.into(),
+            command: command.into(),
+        });
+    }
     pub fn status(&mut self, text: impl Into<String>) {
         self.actions.push(Action::SetStatus { text: text.into() });
     }
@@ -496,6 +546,13 @@ pub trait Tool: Send {
     /// item is deleted, so the tab goes with it (BUG-0139). `None` for a
     /// tab that shows nothing saved.
     fn saved_item(&self) -> Option<String> {
+        None
+    }
+
+    /// What this tab shows that a note can be about, more precise than its
+    /// connection: an issue, a saved query (FEAT-0242). `None` leaves it to
+    /// [`Tool::current_connection`].
+    fn note_subject(&self) -> Option<NoteSubject> {
         None
     }
 

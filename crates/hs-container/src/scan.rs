@@ -179,15 +179,17 @@ pub fn wsl_distros() -> Vec<String> {
         .collect()
 }
 
+/// Asked the way the engine is run, without a login shell: an engine only
+/// a shell profile finds could be listed and not started.
 fn wsl_has(distro: &str, program: &str) -> bool {
     run(
         "wsl.exe",
         &[
             "-d",
             distro,
-            "--",
+            "--exec",
             "sh",
-            "-lc",
+            "-c",
             &format!("command -v {program}"),
         ],
     )
@@ -390,6 +392,37 @@ users:
         let inv = engine.list_containers();
         assert_eq!(inv.program, "wsl.exe");
         assert!(inv.args.contains(&"Ubuntu-24.04".to_string()));
+    }
+
+    /// What an argument holds reaches the engine as it is: no shell runs
+    /// it (BUG-0230). It asks a real distribution, so only with `HS_WSL`.
+    #[test]
+    fn no_shell_reads_the_arguments_in_wsl() {
+        if std::env::var_os("HS_WSL").is_none() {
+            return;
+        }
+        let Some(distro) = (wsl_distros().into_iter()).find(|d| wsl_has(d, "docker")) else {
+            return;
+        };
+        let fields = ContainerFields {
+            transport: Transport::Wsl,
+            distro,
+            ..Default::default()
+        };
+        let inv = crate::cli::Engine::new("docker", fields).invoke([
+            "compose",
+            "--profile",
+            "*",
+            "-f",
+            "/none/$(echo RAN)/a.yml",
+            "config",
+        ]);
+        let out = hs_core::paths::background_command(&inv.program)
+            .args(&inv.args)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("$(echo RAN)"), "{said}");
     }
 
     #[test]

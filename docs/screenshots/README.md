@@ -37,6 +37,21 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-29: quick wins (FEAT-0236 to FEAT-0242, batch v0.35.0)
+
+The debug build on a scratch `--data-dir`, against servers of this machine
+with made-up data: `nosql-compare.png`, `redis-watch.png`,
+`api-compare.png`, `db-chart.png`, `email-compare.png` (a stand-in that
+answers as Mailpit does) and `scratchpad-links.png`. `email-width.png`
+(2026-12-30, FEAT-0241) is from the same stand-in. The Notes menu they
+show in the header band is on every tab with a connection; the older
+pictures were not retaken for it.
+
+## 2026-12-29: Compare Environments (FEAT-0233, batch v0.32.0)
+
+`home-compare.png`: two made-up environments on stand-in servers of this
+machine (Redis, RabbitMQ's management API, a Kubernetes API), read once.
+
 ## 2026-12-28: saved examples (FEAT-0225, batch v0.29.0)
 
 - `api-examples.png` - the debug build on a scratch `--data-dir`: a request
@@ -1318,3 +1333,84 @@ a `java` folder with a one-module Maven build.
 `--data-dir` at 1736x900, quantised with `magick -colors 256 -depth 8`.
 The server is the crate's own example (`grpc_server`, bench/README.md) on
 the loopback address; the order is its sample.
+
+## 2026-12-28: the audit log and presentation mode (FEAT-0228, FEAT-0229)
+
+`settings-audit.png` and `shell-presentation.png`, from the debug build of
+`batch/v0.30.0` on a scratch `--data-dir` at 1736x900, quantised with
+`magick -colors 256 -depth 8`. The audit records are samples written for the
+picture; the two SSH hosts are `example.com` names, never connected.
+
+## 2026-12-29: environment health and Notify When Done (FEAT-0231, FEAT-0232)
+
+`home.png` and `settings-general.png`, retaken from the debug build of
+`batch/v0.31.0` on a scratch `--data-dir`, quantised with
+`magick -colors 256 -depth 8`. The servers that answer are stand-ins on the
+loopback address; the hosts are `example.com` names, never connected.
+
+## 2026-12-29: runbooks (FEAT-0234)
+
+`scratchpad-runbook.png`, from the debug build of `batch/v0.33.0` on a
+scratch `--data-dir`, quantised with `magick -colors 256 -depth 8`. The
+note, its SQLite file and the API behind it are made up.
+
+## 2026-12-30: the data tools (FEAT-0243 to FEAT-0247)
+
+`db-pin.png`, `s3-map.png`, `queue-send-back.png`, `identity-why.png` and
+`etl-tables.png`, from the debug build of `batch/v0.36.0` on a scratch
+`--data-dir`, quantised with `magick -colors 256 -depth 8`. The S3 store
+and the Keycloak are stand-ins on the loopback address, the broker is a
+throwaway RabbitMQ, and the databases, the Hop project and every name in
+them are made up.
+
+## 2026-12-30: the operations tools (FEAT-0248 to FEAT-0252)
+
+`terminal-commands.png`, from the debug build of `batch/v0.37.0` on a scratch
+`--data-dir`, quantised with `magick -colors 256 -depth 8`; the prompt is a
+plain one set for the picture.
+
+`ssh-many-hosts.png`: three temporary containers with OpenSSH, one with an
+older `/etc/app-version`, and one address where nothing listens.
+
+`logs-patterns.png`: the log of a TeamCity build agent, 12,604 lines in 274
+patterns, with the sidebar hidden.
+
+`containers-why.png`: a pod on a local k3s that fills its 24 MiB on purpose.
+
+`automation-compare.png`: a Jenkins job run twice, the second time with
+`FAIL` set.
+
+## 2026-12-31: the developer tools (FEAT-0253 to FEAT-0259)
+
+From the debug build of `batch/v0.38.0` on a scratch `--data-dir`, quantised
+with `magick -colors 256 -depth 8`; every project and name is made up.
+
+`editor-local-history.png`: a small Cargo project, one line changed and saved.
+
+`editor-tests.png`: a small Maven project with a mistake in it, one class run.
+
+`git-bisect.png`: a repository of a dozen made-up commits, the first try.
+
+`tracker-start-work.png`: issues of a test Forgejo.
+
+`browser-requests.png`: a made-up page on the loopback address, sending to
+httpbin.
+
+`devtools-chain.png`: a made-up order, gzipped and in Base64.
+
+`graphics-from-namespace.png`: a namespace of a local k3s with a made-up shop.
+
+## 2026-12-31: shell comfort (FEAT-0260 to FEAT-0262)
+
+From the debug build of `batch/v0.39.0` on a scratch `--data-dir`, quantised
+with `magick -colors 256 -depth 8`; every host and name is made up.
+
+`shell-compact.png`: a query on a SQLite sample, rows set to Compact.
+
+`home-guide.png`: Home with Bring Your Work In showing.
+
+`home-dbeaver.png`: the confirmation after a made-up DBeaver
+`data-sources.json` was picked from the guide.
+
+`undo-delete.png`: Settings → Connections just after a host imported from a
+made-up OpenSSH config was deleted.

@@ -95,7 +95,7 @@ pub fn slider(ui: &mut egui::Ui, theme: &Theme, slider: egui::Slider<'_>) -> egu
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.bg_fill = theme.border;
         widgets.hovered.bg_fill = theme.surface_hover;
-        ui.add(slider.trailing_fill(true))
+        ui.add(crate::scroll::Wheel(slider.trailing_fill(true)))
     })
     .inner
 }
@@ -752,7 +752,7 @@ pub fn detail_grid<R>(
         .striped(true)
         .spacing([16.0, 4.0])
         .min_col_width(150.0)
-        .min_row_height(crate::table::ROW_HEIGHT)
+        .min_row_height(crate::table::row_height())
         .show(ui, add)
         .inner
 }
@@ -1179,7 +1179,10 @@ pub fn list_row_icon(
 
 /// How tall a [`list_row`] without a subtitle is: a column that draws
 /// only the rows on screen lays them out by it.
-pub const LIST_ROW_HEIGHT: f32 = 34.0;
+/// Shorter when the window's rows are Compact (FEAT-0260).
+pub fn list_row_height() -> f32 {
+    crate::density::pick(34.0, 28.0)
+}
 
 /// What a row draws in its icon column.
 enum RowArt<'a> {
@@ -1200,10 +1203,13 @@ fn list_row_art(
     title: &str,
     subtitle: Option<&str>,
 ) -> egui::Response {
+    let title = &*hs_core::presentation::shown(title);
+    let subtitle = subtitle.map(hs_core::presentation::shown);
+    let subtitle = subtitle.as_deref();
     let height = if subtitle.is_some() {
-        44.0
+        crate::density::pick(44.0, 38.0)
     } else {
-        LIST_ROW_HEIGHT
+        list_row_height()
     };
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), height),
@@ -1651,7 +1657,15 @@ impl Mark {
         self
     }
 
-    fn atom(self) -> egui::Atom<'static> {
+    /// The mark by itself, for a row that is not a control.
+    pub fn show(&self, ui: &mut egui::Ui) {
+        let size = egui::vec2(self.size, self.size);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        self.paint(ui, rect.left_center(), ui.visuals().text_color());
+    }
+
+    /// The mark for a button of the caller's own.
+    pub fn atom(self) -> egui::Atom<'static> {
         let size = egui::vec2(self.size, self.size);
         match self.image {
             Some(img) => img.fit_to_exact_size(size).into(),

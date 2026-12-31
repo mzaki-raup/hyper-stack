@@ -24,7 +24,7 @@ use parking_lot::Mutex;
 
 use crate::hopfile::Kind;
 use crate::server::client::{LOG_LEVELS, RunRequest, run_name};
-use crate::server::guard::{Guard, Verb, production_hop_environment};
+use crate::server::guard::{Guard, Verb, Why, production_hop_environment};
 use crate::server::model::{Run, ServerStatus, State};
 use crate::server::profile::{HopFields, ProfileError, short};
 use crate::server::session::{Detail, Note, Session};
@@ -787,7 +787,7 @@ impl ServerView {
             }
             "etl.server.run" => {
                 match self.guard.why_not(Verb::Run, None) {
-                    Some(why) => cx.toast(ToastLevel::Warning, why.sentence(&s.i18n)),
+                    Some(why) => self.refused("run", "", why.sentence(&s.i18n), cx),
                     None if self.session.is_some() => self.dialog = Some(RunDialog::default()),
                     None => {}
                 }
@@ -799,7 +799,13 @@ impl ServerView {
                     .guard
                     .why_not(Verb::Stop, picked.as_ref().map(|r| r.state.ended()))
                 {
-                    Some(why) => cx.toast(ToastLevel::Warning, why.sentence(&s.i18n)),
+                    Some(why @ (Why::NothingPicked | Why::Ended)) => {
+                        cx.toast(ToastLevel::Warning, why.sentence(&s.i18n))
+                    }
+                    Some(why) => {
+                        let name = picked.map(|r| r.name).unwrap_or_default();
+                        self.refused("stop", &name, why.sentence(&s.i18n), cx);
+                    }
                     None => self.confirm_stop = picked,
                 }
                 true
@@ -808,12 +814,23 @@ impl ServerView {
         }
     }
 
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("etl", &self.conn_id)
+    }
+
+    /// Say why a run verb is refused here, and record that it was.
+    fn refused(&self, verb: &str, target: &str, why: String, cx: &mut ToolContext) {
+        self.audit(cx.services).refused(verb, target, "", &why);
+        cx.toast(ToastLevel::Warning, why);
+    }
+
     /// Send a run: the guard is asked again here, whatever the dialog
     /// showed when it was opened.
     fn start(&mut self, d: &RunDialog, cx: &mut ToolContext) -> bool {
         let s = cx.services;
         if let Some(why) = self.guard.why_not(Verb::Run, None) {
-            cx.toast(ToastLevel::Warning, why.sentence(&s.i18n));
+            self.refused("run", &d.request().file, why.sentence(&s.i18n), cx);
             return false;
         }
         let Some(session) = &self.session else {
@@ -825,7 +842,7 @@ impl ServerView {
             "etl-server-job-run",
             &[("name", &name), ("server", &self.name)],
         );
-        session.run(&s.jobs, request, title);
+        session.run(&s.jobs, request, title, self.audit(s));
         cx.toast(
             ToastLevel::Info,
             s.i18n.t_args("etl-server-note-started", &[("name", &name)]),
@@ -912,7 +929,7 @@ impl ServerView {
                                     "etl-server-job-stop",
                                     &[("name", &run.name), ("server", &self.name)],
                                 );
-                                session.stop(&s.jobs, run, title);
+                                session.stop(&s.jobs, run, title, self.audit(s));
                             }
                         }
                     }
@@ -1099,7 +1116,7 @@ impl ServerView {
             theme,
             columns: &columns,
             rows: &self.rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -1210,8 +1227,8 @@ impl ServerView {
         }
         // As tall as its rows, with room for the sideways bar its columns
         // need in a column this narrow (GOTCHAS, 2026-11-15).
-        let row = hs_ui::table::ROW_HEIGHT + ui.spacing().item_spacing.y;
-        let parts_height = (hs_ui::table::HEADER_HEIGHT
+        let row = hs_ui::table::row_height() + ui.spacing().item_spacing.y;
+        let parts_height = (hs_ui::table::header_height()
             + self.part_rows.len().max(1) as f32 * row
             + 8.0
             + ui.spacing().scroll.allocated_width())
@@ -1221,7 +1238,7 @@ impl ServerView {
                 theme,
                 columns: &columns,
                 rows: &self.part_rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &s.t("table-copy-row"),
                 built_in_menu: true,

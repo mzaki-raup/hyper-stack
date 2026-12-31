@@ -58,6 +58,18 @@ pub struct Services {
     /// a searcher at start-up so the asking tool never depends on the
     /// answering one (ADR-004, docs/tools/logs.md §15.3).
     pub search: crate::search::SearchRegistry,
+    /// Who can say what a server holds, for Compare Environments
+    /// (docs/04, FEAT-0233).
+    pub compare: crate::compare::CompareRegistry,
+    /// What runs the steps of a note (docs/tools/scratchpad.md §7).
+    pub runbook: crate::runbook::Registry,
+    /// Who can say what happened in a window of time (docs/04, FEAT-0235).
+    pub timeline: crate::timeline::Registry,
+    /// Who starts a branch for a tool that is not Git (FEAT-0256).
+    pub branches: crate::branches::Slot,
+    /// The record of every write a tool sends for the user (docs/06,
+    /// FEAT-0228).
+    pub audit: crate::audit::Audit,
 }
 
 /// What a `{{name}}` resolves to right now (for the peek popups).
@@ -72,6 +84,56 @@ pub enum VarPeek {
 }
 
 impl Services {
+    /// What `tool` records its writes with on a saved connection. Its
+    /// environment (its own, else the active one) is looked up again with
+    /// each record, for as long as this workspace is the open one.
+    /// `conn_id` is empty for a tool without connections.
+    pub fn audit_scope(&self, tool: &str, conn_id: &str) -> crate::audit::Scope {
+        let (workspace, ws_id) = {
+            let w = self.workspace.read();
+            (w.meta.name.clone(), w.meta.id.clone())
+        };
+        let (conns, envs, open) = (
+            self.connections.clone(),
+            self.environments.clone(),
+            self.workspace.clone(),
+        );
+        let id = conn_id.to_string();
+        let env = move || {
+            if open.read().meta.id != ws_id {
+                return None;
+            }
+            let own = match conns.read().by_id(&id) {
+                Some(c) => c.environment.clone(),
+                None if id.is_empty() => None,
+                None => return None,
+            };
+            let envs = envs.read();
+            let env = envs.effective(own.as_deref());
+            Some((
+                env.map(|e| e.name.clone()).unwrap_or_default(),
+                env.is_some_and(|e| e.protected),
+            ))
+        };
+        let (environment, protected) = env().unwrap_or_default();
+        let connection = self
+            .connections
+            .read()
+            .by_id(conn_id)
+            .map(|c| c.name.clone());
+        self.audit
+            .scope(crate::audit::Record {
+                workspace,
+                tool: tool.to_string(),
+                connection_id: conn_id.to_string(),
+                connection: connection.unwrap_or_default(),
+                environment,
+                protected,
+                ..Default::default()
+            })
+            .with_env(Arc::new(env))
+    }
+
     /// A saved connection's environment as it is **now**, for a tab that
     /// keeps its name and protected flag (BUG-0108): the connection's own
     /// environment, else the active one. `None` while what the tab keeps

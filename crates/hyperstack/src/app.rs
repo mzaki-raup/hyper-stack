@@ -12,6 +12,7 @@ use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::logging::Logging;
 use hs_core::paths::DataDir;
+use hs_core::presentation::{self, shown};
 use hs_core::runtime::EguiWaker;
 use hs_core::secrets::KdfParams;
 use hs_core::tool::{Action, DragItem, OpenRequest, ToastLevel, ToolContext, ToolFactory};
@@ -296,6 +297,11 @@ enum ShellAsk {
     },
     ExportSettings,
     ImportSettings,
+    /// The OpenSSH config whose hosts become connections (FEAT-0261).
+    ImportSshConfig,
+    /// The DBeaver `data-sources.json` whose connections are imported
+    /// (FEAT-0264).
+    ImportDbeaver,
     /// Where to save the snip; a cancel leaves it on the clipboard.
     Snip(egui::ColorImage),
 }
@@ -310,6 +316,10 @@ enum ShellLanded {
     Environment(Result<(String, Vec<tool_api::model::Kv>), String>),
     /// A settings file read.
     Settings(Result<Box<hs_core::portable::Bundle>, String>),
+    /// An OpenSSH config read: the hosts it names.
+    SshHosts(Result<Vec<hs_ssh::openssh::Host>, String>),
+    /// A DBeaver `data-sources.json` read: its database connections.
+    DbConnections(Result<tool_db::dbeaver::Import, String>),
 }
 
 /// Settings export/import waits for the master password first.
@@ -351,6 +361,8 @@ pub struct HyperStackApp {
     group: Option<String>,
     window_state: crate::window_state::WindowState,
     window_poll: Instant,
+    /// When presentation mode last looked at the connections' names.
+    names_learned: Instant,
     launcher: LauncherState,
     palette: PaletteState,
     /// Shift pressed twice on its own opens Search Everywhere (FEAT-0182).
@@ -370,6 +382,8 @@ pub struct HyperStackApp {
     /// frame start, because a toast may only be pushed from the UI
     /// thread (ADR-013).
     background_said: std::sync::Arc<parking_lot::Mutex<Vec<(ToastLevel, String)>>>,
+    /// Which ends of work are told while another window is in front.
+    away: crate::away::Away,
     /// The native file dialog the shell asked for and what it was for;
     /// the answer is taken at the start of a frame (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<ShellAsk>,
@@ -408,6 +422,17 @@ pub struct HyperStackApp {
     /// sidebar (FEAT-0094): (id, name). Unlike a project or repository,
     /// this deletes the profile and its vault credentials.
     confirm_remove_connection: Option<(String, String)>,
+    /// Connections removed a moment ago, while their toast still offers
+    /// Undo (FEAT-0262): the profile is out of the list, its secrets
+    /// are still in the vault, and `settle_held_connections` takes
+    /// those out once the toast is gone.
+    held_connections: Vec<(Instant, hs_core::connections::HeldRemoval)>,
+    /// The hosts read from an OpenSSH config, awaiting the owner's yes
+    /// (FEAT-0261).
+    ssh_import: Option<Vec<hs_ssh::openssh::Host>>,
+    /// Database connections read from a DBeaver file, waiting for a yes
+    /// (FEAT-0264), with how many the file held that cannot be imported.
+    db_import: Option<(Vec<tool_db::dbeaver::Found>, usize)>,
     /// Home's Recent menu (CR-0067), awaiting a yes: `Some(i)` removes
     /// closed tab `i`, `None` clears Recent.
     confirm_forget_closed: Option<Option<usize>>,
@@ -424,6 +449,8 @@ pub struct HyperStackApp {
     /// preference (a sidebar drag, mostly) waiting for the layout save.
     meta_dirty: bool,
     pending_actions: Vec<Action>,
+    /// The Notes menu of the header band (FEAT-0242).
+    notes_menu: crate::tools::note_links::NotesMenu,
     fallback_notice_open: bool,
     first_frame_done: bool,
     /// The CJK fallback font has been installed, or there is none
@@ -448,6 +475,7 @@ pub struct HyperStackApp {
     pending_open_url: Option<String>,
     browser_hub: tool_browser::SharedBrowser,
     browser_host: crate::browser_host::BrowserHost,
+    mail_view: crate::mail_view::MailView,
     /// A thumbnail of the active tab's pane was asked for this frame, and
     /// which tab it is of. The picture arrives on the next frame, by which
     /// time the active tab could have changed. Owner's requirement,
@@ -505,12 +533,23 @@ impl HyperStackApp {
             }
         };
         let services = boot.services;
+        logging.redactor.follow(services.audit.redactor());
+        {
+            let audit = services.audit.clone();
+            let keep = services.settings.read().security.audit_months;
+            services.runtime.handle().spawn_blocking(move || {
+                if let Err(e) = audit.prune(keep) {
+                    tracing::warn!("old audit records not removed: {e}");
+                }
+            });
+        }
         hs_core::file_dialog::install(services.runtime.clone());
         hs_ui::theme::sync_system(&cc.egui_ctx);
         let theme = Theme::from_settings(&services.settings.read().appearance);
         hs_ui::theme::install(&cc.egui_ctx, &services.settings.read().appearance);
         hs_ui::fonts::install(&cc.egui_ctx, &font_choice(&services));
         hs_ui::emoji::install(&cc.egui_ctx, emoji_style(&services));
+        hs_ui::scroll::install(&cc.egui_ctx);
         // `{{name}}` references show their value on hover in every shared
         // field and editor (owner, 2026-11-07).
         hs_ui::varpeek::install(&cc.egui_ctx, &services);
@@ -538,6 +577,7 @@ impl HyperStackApp {
             graphics_hub,
         );
         home_hub.lock().tools = factories.iter().map(|f| f.descriptor().clone()).collect();
+        home_hub.lock().guide = guide_due(&services);
         settings_hub.lock().state.ai.activity_icons = factories
             .iter()
             .map(|f| (f.descriptor().id, f.descriptor().icon))
@@ -572,6 +612,7 @@ impl HyperStackApp {
             group: None,
             window_state: crate::window_state::WindowState::default(),
             window_poll: Instant::now(),
+            names_learned: Instant::now(),
             launcher: LauncherState::default(),
             palette: PaletteState::default(),
             double_shift: Default::default(),
@@ -580,6 +621,7 @@ impl HyperStackApp {
             saved_reading: None,
             toasts: Toasts::default(),
             background_said: Default::default(),
+            away: Default::default(),
             file_ask: Default::default(),
             file_work: Vec::new(),
             copies: Vec::new(),
@@ -595,6 +637,9 @@ impl HyperStackApp {
             confirm_remove_project: None,
             confirm_remove_repo: None,
             confirm_remove_connection: None,
+            held_connections: Vec::new(),
+            ssh_import: None,
+            db_import: None,
             confirm_forget_closed: None,
             last_input: Instant::now(),
             clear_clipboard_at: None,
@@ -603,6 +648,7 @@ impl HyperStackApp {
             layout_dirty_since: None,
             meta_dirty: false,
             pending_actions: Vec::new(),
+            notes_menu: Default::default(),
             first_frame_done: false,
             fallback_fonts_installed: false,
             confirm_revert: false,
@@ -619,6 +665,7 @@ impl HyperStackApp {
             pending_open_url: None,
             browser_hub,
             browser_host: crate::browser_host::BrowserHost::default(),
+            mail_view: Default::default(),
             snip: None,
         };
         if let Some(e) = boot.settings_error {
@@ -1409,6 +1456,17 @@ impl HyperStackApp {
         }
     }
 
+    /// Home's Incident Timeline, around a moment when one is given.
+    fn show_timeline(&mut self, at: Option<chrono::DateTime<chrono::Utc>>) {
+        self.select_group("home");
+        let mut home = self.home.lock();
+        home.compare = false;
+        home.timeline = true;
+        if at.is_some() {
+            home.timeline_at = at;
+        }
+    }
+
     /// Focus an existing tab and hand it the request (jump to a line,
     /// reconnect a dropped connection).
     /// Focus the tab a Problems row came from and show that record
@@ -1666,6 +1724,24 @@ impl HyperStackApp {
                 }
             }
             "tab.reopen" => self.reopen_closed(None),
+            "tab.note" => {
+                use crate::tools::note_links;
+                let services = self.services.clone();
+                let about = self
+                    .tabs
+                    .active
+                    .and_then(|a| self.tabs.tabs.iter().find(|t| t.id == a))
+                    .and_then(|t| note_links::subject(&services, &t.factory_id, t.tool.as_ref()));
+                match about {
+                    Some(link) => {
+                        note_links::new_note(&services, link, &mut self.pending_actions);
+                    }
+                    None => self.pending_actions.push(Action::Toast {
+                        level: ToastLevel::Info,
+                        text: services.t("notes-nothing"),
+                    }),
+                }
+            }
             "tab.next" | "tab.cycle" => self.cycle_tab(1),
             "tab.prev" | "tab.cycle_back" => self.cycle_tab(-1),
             "activity.next" => self.cycle_activity(1),
@@ -1683,7 +1759,68 @@ impl HyperStackApp {
             },
             "terminal.new" => self.open_tool("terminal", None),
             "app.settings" => self.open_settings(None),
+            "app.presentation" => self.toggle_presentation(),
+            "app.audit" => self.open_settings(Some(settings_ui::Page::Audit)),
             "home.show" => self.select_group("home"),
+            "guide.show" => {
+                self.select_group("home");
+                let mut home = self.home.lock();
+                home.compare = false;
+                home.timeline = false;
+                home.guide = true;
+            }
+            "guide.hide" => {
+                self.home.lock().guide = false;
+                self.services.settings.write().general.guide_hidden = true;
+                let _ = self.services.save_settings();
+            }
+            "guide.settings" => {
+                self.portable = PortableDialog::Import;
+                self.password.reset();
+            }
+            "guide.dbeaver" => {
+                self.file_ask.ask(ShellAsk::ImportDbeaver, || {
+                    hs_core::file_dialog::Dialog::new()
+                        .add_filter("data-sources.json", &["json"])
+                        .pick_file()
+                });
+            }
+            "guide.ssh" => {
+                self.file_ask.ask(ShellAsk::ImportSshConfig, || {
+                    // Where such a file usually is; the folder is only
+                    // where the dialog opens, nothing in it is read.
+                    let dir = std::path::PathBuf::from(hs_ssh::config::expand_home("~/.ssh"));
+                    let dialog = hs_core::file_dialog::Dialog::new();
+                    if dir.is_dir() {
+                        dialog.set_directory(dir).pick_file()
+                    } else {
+                        dialog.pick_file()
+                    }
+                });
+            }
+            "guide.env" => {
+                self.file_ask.ask(ShellAsk::ImportEnvironment, || {
+                    hs_core::file_dialog::Dialog::new()
+                        .add_filter("Environment JSON", &["json"])
+                        .pick_file()
+                });
+            }
+            "guide.api" => self.run_in_tool("api", "api.import"),
+            "guide.aws" => self.run_in_tool("s3", "s3.import_aws"),
+            "home.health" => {
+                self.select_group("home");
+                let mut home = self.home.lock();
+                home.compare = false;
+                home.timeline = false;
+                home.check_health = true;
+            }
+            "home.compare" => {
+                self.select_group("home");
+                let mut home = self.home.lock();
+                home.compare = true;
+                home.timeline = false;
+            }
+            "home.timeline" => self.show_timeline(None),
             "tts.stop" => self.tts.stop(),
             "snip.tab" => self.request_snip(Snip::Tab),
             "snip.window" => self.request_snip(Snip::Window),
@@ -1947,6 +2084,21 @@ impl HyperStackApp {
                 let z = s.appearance.ui_zoom + if action == "zoom.in" { 0.1 } else { -0.1 };
                 s.appearance.ui_zoom = z.clamp(0.75, 2.0);
             }
+            "density.toggle" => {
+                {
+                    let mut s = self.services.settings.write();
+                    let next = hs_ui::density::Density::from_id(&s.appearance.density).other();
+                    s.appearance.density = next.id().to_string();
+                    hs_ui::density::set(next);
+                }
+                let _ = self.services.save_settings();
+            }
+            "undo.delete" => match self.toasts.take_action() {
+                Some(command) => self.run_action(&command),
+                None => self
+                    .toasts
+                    .push(ToastLevel::Info, self.services.t("undo-nothing")),
+            },
             "env.switch" => self.palette.open(PaletteMode::Commands),
             other => {
                 if let Some(env) = other.strip_prefix("env:") {
@@ -1969,6 +2121,16 @@ impl HyperStackApp {
                     if ws != self.services.workspace.read().meta.name {
                         self.switching = Some((ws.to_string(), false));
                     }
+                } else if let Some(at) = other.strip_prefix("home.timeline:") {
+                    if let Ok(at) = chrono::DateTime::parse_from_rfc3339(at) {
+                        self.show_timeline(Some(at.to_utc()));
+                    }
+                } else if let Some(id) = other.strip_prefix("connection.undo:") {
+                    self.restore_connection(id);
+                } else if let Some(rest) = other.strip_prefix("tool-undo:")
+                    && let Some((factory, command)) = rest.split_once(':')
+                {
+                    self.run_in_tool(factory, command);
                 } else if let Some(tool) = other.strip_prefix("open:") {
                     self.open_tool(tool, None);
                 } else if let Some(i) = other.strip_prefix("saved:") {
@@ -2085,6 +2247,7 @@ impl HyperStackApp {
                         "cmd-reopen-tab",
                         hs_ui::icons::ph::ARROW_COUNTER_CLOCKWISE,
                     ),
+                    ("tab.note", "cmd-note-tab", hs_ui::icons::ph::NOTE),
                     ("tab.next", "cmd-next-tab", hs_ui::icons::ph::ARROW_RIGHT),
                     ("tab.prev", "cmd-prev-tab", hs_ui::icons::ph::ARROW_LEFT),
                     (
@@ -2113,6 +2276,27 @@ impl HyperStackApp {
                         hs_ui::icons::MAXIMIZE,
                     ),
                     ("app.settings", "cmd-settings", hs_ui::icons::ph::GEAR),
+                    (
+                        "app.presentation",
+                        "cmd-presentation",
+                        hs_ui::icons::ph::PRESENTATION,
+                    ),
+                    ("home.health", "cmd-health", hs_ui::icons::ph::HEARTBEAT),
+                    (
+                        "home.compare",
+                        "cmd-compare-envs",
+                        hs_ui::icons::ph::ARROWS_LEFT_RIGHT,
+                    ),
+                    (
+                        "home.timeline",
+                        "cmd-timeline",
+                        hs_ui::icons::ph::CLOCK_COUNTER_CLOCKWISE,
+                    ),
+                    (
+                        "app.audit",
+                        "cmd-audit",
+                        hs_ui::icons::ph::LIST_MAGNIFYING_GLASS,
+                    ),
                     ("app.shortcuts", "cmd-shortcuts", hs_ui::icons::ph::KEYBOARD),
                     (
                         "layout.save",
@@ -2128,6 +2312,23 @@ impl HyperStackApp {
                         "zoom.out",
                         "cmd-zoom-out",
                         hs_ui::icons::ph::MAGNIFYING_GLASS_MINUS,
+                    ),
+                    ("density.toggle", "cmd-row-density", hs_ui::icons::ph::ROWS),
+                    (
+                        "undo.delete",
+                        "cmd-undo-delete",
+                        hs_ui::icons::ph::ARROW_COUNTER_CLOCKWISE,
+                    ),
+                    ("guide.show", "cmd-guide", hs_ui::icons::ph::SIGNPOST),
+                    (
+                        "guide.ssh",
+                        "cmd-import-ssh",
+                        hs_ui::icons::ph::DOWNLOAD_SIMPLE,
+                    ),
+                    (
+                        "guide.dbeaver",
+                        "cmd-import-dbeaver",
+                        hs_ui::icons::ph::DOWNLOAD_SIMPLE,
                     ),
                 ];
                 for (id, key, glyph) in shell {
@@ -2332,11 +2533,240 @@ impl HyperStackApp {
                     }
                     self.toasts.push(level, text)
                 }
+                Action::ToastUndo {
+                    text,
+                    factory_id,
+                    command,
+                } => {
+                    tracing::info!(target: "hyperstack::tool", "{text}");
+                    let label = self.services.t("undo");
+                    self.toasts.push_action(
+                        ToastLevel::Info,
+                        text,
+                        hs_ui::toast::ToastAction {
+                            icon: hs_ui::icons::ph::ARROW_COUNTER_CLOCKWISE,
+                            label,
+                            command: format!("tool-undo:{factory_id}:{command}"),
+                        },
+                    );
+                }
                 Action::SetStatus { text } => self.status = text,
                 Action::SetTitle { .. } => {}
                 Action::RunCommand { id } => self.run_action(&id),
             }
         }
+    }
+
+    /// The hosts of an OpenSSH config, read on the pool: those not saved
+    /// yet wait for a yes; none, and a toast says which kind of none.
+    fn ssh_hosts_read(&mut self, hosts: Vec<hs_ssh::openssh::Host>) {
+        let s = self.services.clone();
+        if hosts.is_empty() {
+            self.toasts.push(ToastLevel::Info, s.t("ssh-import-none"));
+            return;
+        }
+        let fresh = new_ssh_hosts(&s.connections.read(), hosts);
+        if fresh.is_empty() {
+            self.toasts
+                .push(ToastLevel::Info, s.t("ssh-import-all-there"));
+        } else {
+            self.ssh_import = Some(fresh);
+        }
+    }
+
+    /// The yes: each host becomes an SSH connection.
+    fn import_ssh_hosts(&mut self, hosts: Vec<hs_ssh::openssh::Host>) {
+        let s = self.services.clone();
+        let mut done = 0usize;
+        let mut failed = None;
+        {
+            let mut connections = s.connections.write();
+            for host in new_ssh_hosts(&connections, hosts) {
+                match connections.upsert(ssh_profile(&host)) {
+                    Ok(()) => done += 1,
+                    Err(e) => failed = Some(e.to_string()),
+                }
+            }
+        }
+        if done > 0 {
+            s.events.publish(Event::ConnectionsChanged);
+            self.toasts.push(
+                ToastLevel::Success,
+                s.i18n.t_args("ssh-imported", &[("n", &done.to_string())]),
+            );
+        }
+        if let Some(e) = failed {
+            self.toasts.push(ToastLevel::Error, e);
+        }
+    }
+
+    /// The connections of a DBeaver file, read on the pool: those not
+    /// saved yet wait for a yes (FEAT-0264).
+    fn db_connections_read(&mut self, read: tool_db::dbeaver::Import) {
+        let s = self.services.clone();
+        if read.connections.is_empty() {
+            let key = match read.skipped {
+                0 => "db-import-none",
+                _ => "db-import-none-known",
+            };
+            self.toasts.push(ToastLevel::Info, s.t(key));
+            return;
+        }
+        let fresh = new_db_connections(&s.connections.read(), read.connections);
+        if fresh.is_empty() {
+            self.toasts
+                .push(ToastLevel::Info, s.t("db-import-all-there"));
+        } else {
+            self.db_import = Some((fresh, read.skipped));
+        }
+    }
+
+    /// The yes: each becomes a database connection, without a password.
+    fn import_db_connections(&mut self, found: Vec<tool_db::dbeaver::Found>) {
+        let s = self.services.clone();
+        let mut done = 0usize;
+        let mut failed = None;
+        {
+            let mut connections = s.connections.write();
+            for f in new_db_connections(&connections, found) {
+                match connections.upsert(db_profile(&f)) {
+                    Ok(()) => done += 1,
+                    Err(e) => failed = Some(e.to_string()),
+                }
+            }
+        }
+        if done > 0 {
+            s.events.publish(Event::ConnectionsChanged);
+            self.toasts.push(
+                ToastLevel::Success,
+                s.i18n.t_args("db-imported", &[("n", &done.to_string())]),
+            );
+        }
+        if let Some(e) = failed {
+            self.toasts.push(ToastLevel::Error, e);
+        }
+    }
+
+    /// Remove a connection so that the delete can be undone (FEAT-0262):
+    /// out of the list now, with a toast that offers Undo; its secrets
+    /// stay in the vault until that toast is gone.
+    fn remove_connection_held(
+        &mut self,
+        id: &str,
+        name: &str,
+    ) -> Result<(), hs_core::connections::RemoveError> {
+        let s = self.services.clone();
+        let held = s.connections.write().remove_held(id, s.secrets.as_ref())?;
+        if let Some(held) = held {
+            self.held_connections.push((Instant::now(), held));
+            self.toasts.push_action(
+                ToastLevel::Info,
+                s.i18n.t_args("conn-removed", &[("name", name)]),
+                hs_ui::toast::ToastAction {
+                    icon: hs_ui::icons::ph::ARROW_COUNTER_CLOCKWISE,
+                    label: s.t("undo"),
+                    command: format!("connection.undo:{id}"),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Undo on a removed connection's toast: back in the list, in its
+    /// row, with the secrets it never lost.
+    fn restore_connection(&mut self, id: &str) {
+        let Some(at) = self
+            .held_connections
+            .iter()
+            .position(|(_, h)| h.profile.id == id)
+        else {
+            return;
+        };
+        let (_, held) = self.held_connections.remove(at);
+        let s = self.services.clone();
+        let name = held.profile.name.clone();
+        let res = s.connections.write().restore(held);
+        match res {
+            Ok(()) => {
+                s.events.publish(Event::ConnectionsChanged);
+                self.toasts.push(
+                    ToastLevel::Success,
+                    s.i18n.t_args("conn-restored", &[("name", &name)]),
+                );
+            }
+            Err(e) => self.toasts.push(ToastLevel::Error, e.to_string()),
+        }
+    }
+
+    /// The removed connections whose toast is gone (`all`: every one,
+    /// before the workspace or the app goes) stay removed: their secrets
+    /// leave the vault. Should the vault have locked meanwhile, the
+    /// profile is put back instead, so no secret is left with nothing
+    /// pointing at it.
+    fn settle_held_connections(&mut self, all: bool) {
+        if self.held_connections.is_empty() {
+            return;
+        }
+        let due = |at: &Instant| all || at.elapsed() >= hs_ui::toast::ACTION_TTL;
+        let (settle, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_connections)
+            .into_iter()
+            .partition(|(at, _)| due(at));
+        self.held_connections = keep;
+        let s = self.services.clone();
+        for (_, held) in settle {
+            let res = s
+                .connections
+                .read()
+                .purge_removed(&held, s.secrets.as_ref());
+            if let Err(e) = res {
+                let name = held.profile.name.clone();
+                let back = s.connections.write().restore(held);
+                s.events.publish(Event::ConnectionsChanged);
+                tracing::warn!("a removed connection's secrets stayed: {e}");
+                match back {
+                    Ok(()) => self.toasts.push(
+                        ToastLevel::Warning,
+                        s.i18n.t_args("conn-remove-put-back", &[("name", &name)]),
+                    ),
+                    Err(e) => self.toasts.push(ToastLevel::Error, e.to_string()),
+                }
+            }
+        }
+    }
+
+    /// Run `command` in a tab of the activity `factory`: the one in
+    /// front if it is one, else any, else a new one. An Undo's way back
+    /// to the tool that deleted the item, whose own tab may have closed
+    /// with it.
+    fn run_in_tool(&mut self, factory: &str, command: &str) {
+        let of = |t: &crate::tabspace::TabEntry| t.factory_id == factory;
+        let front = self
+            .tabs
+            .active
+            .filter(|a| self.tabs.tabs.iter().any(|t| t.id == *a && of(t)));
+        let mut tab = front.or_else(|| self.tabs.tabs.iter().find(|t| of(t)).map(|t| t.id));
+        if tab.is_none() {
+            self.open_tool(factory, None);
+            tab = self.tabs.active;
+        }
+        let Some(tab) = tab else {
+            return;
+        };
+        let env = self.services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        if let Some(t) = self.tabs.get_mut(tab) {
+            let mut cx = ToolContext {
+                services: &self.services,
+                tab_id: tab,
+                env_id: env.as_deref(),
+                actions: &mut actions,
+                is_home: false,
+            };
+            crate::stall::timed(&t.factory_id, "command", || {
+                t.tool.run_command(command, &mut cx)
+            });
+        }
+        self.pending_actions.extend(actions);
     }
 
     /// Sign in to a saved registry with `docker login`.
@@ -2709,17 +3139,8 @@ impl HyperStackApp {
                 SettingsEffect::OpenUrl(url) => self.pending_open_url = Some(url),
                 SettingsEffect::RunAction(id) => self.run_action(&id),
                 SettingsEffect::CopySecret(value) => {
-                    ctx.copy_text(value);
-                    let after = self
-                        .services
-                        .settings
-                        .read()
-                        .security
-                        .clear_clipboard_after_seconds;
-                    // 0 means "leave it alone", which is the only honest
-                    // reading of a zero timer.
-                    self.clear_clipboard_at =
-                        (after > 0).then(|| Instant::now() + Duration::from_secs(u64::from(after)));
+                    // The next frame starts its timer.
+                    hs_ui::varpeek::copy_secret(ctx, value);
                     self.toasts.push(
                         hs_core::tool::ToastLevel::Info,
                         self.services.t("settings-cred-copied"),
@@ -3314,6 +3735,7 @@ impl HyperStackApp {
                                 self.tts_menu(ui);
                             }
                             self.snip_menu(ui);
+                            self.presentation_mark(ui);
                             return;
                         }
                         if hs_ui::form::icon_button(ui, &theme, hs_ui::icons::SETTINGS, 20.0, false)
@@ -3356,6 +3778,7 @@ impl HyperStackApp {
                             self.tts_menu(ui);
                         }
                         self.snip_menu(ui);
+                        self.presentation_mark(ui);
                         if hs_ui::form::icon_button(ui, &theme, hs_ui::icons::BELL, 20.0, false)
                             .tip(s.t("notifications"))
                             .clicked()
@@ -3814,7 +4237,14 @@ impl HyperStackApp {
             // The band that says what this tab is looking at, above the
             // toolbar and drawn the same way for every activity.
             if let Some(h) = t.tool.header() {
-                hs_ui::header::work_header(ui, &self.theme, &h);
+                use crate::tools::note_links;
+                let about = note_links::subject(&services, &t.factory_id, t.tool.as_ref());
+                hs_ui::header::work_header(ui, &self.theme, &h, |ui| {
+                    if let Some(link) = &about {
+                        self.notes_menu
+                            .show(ui, &services, &self.theme, link, &mut actions);
+                    }
+                });
             }
             if !t.tool.draws_toolbar() {
                 self.pending_actions.extend(actions);
@@ -4238,6 +4668,88 @@ impl HyperStackApp {
         self.pending_actions.extend(actions);
     }
 
+    /// Long work that ended while another window was in front: the taskbar
+    /// asks for attention, and the notifications say what it was
+    /// (FEAT-0231).
+    fn tell_finished(&mut self, ctx: &egui::Context) {
+        let here = ctx.input(|i| i.focused);
+        if here {
+            self.toasts.back();
+        }
+        let ended = self.services.jobs.take_finished();
+        let rule = {
+            let g = &self.services.settings.read().general;
+            crate::away::Rule {
+                on: g.notify_done,
+                after: Duration::from_secs(u64::from(g.notify_done_after)),
+            }
+        };
+        let mut told = false;
+        for f in self.away.worth_telling(ended, here, rule) {
+            let (level, text) = crate::away::words(&self.services.i18n, &f);
+            let opens = hs_ui::toast::Opens {
+                tool: f.tool,
+                tab: f.tab,
+            };
+            self.toasts.push_away(level, text, opens);
+            told = true;
+        }
+        if told {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
+    }
+
+    /// Bring the tab a notification came from to the front, or its activity
+    /// when the tab is gone or was never known.
+    fn open_notified(&mut self, opens: &hs_ui::toast::Opens) {
+        let tab = opens
+            .tab
+            .and_then(|id| self.tabs.tabs.iter().find(|t| t.id == id))
+            .map(|t| (t.id, t.factory_id.clone()));
+        match tab {
+            Some((id, factory)) => self.focus_and_open(id, &factory, None),
+            None if self.factory_index(&opens.tool).is_some() => self.select_group(&opens.tool),
+            None => {}
+        }
+    }
+
+    /// Turn presentation mode on or off (docs/06-security.md §7).
+    fn toggle_presentation(&mut self) {
+        let on = !presentation::on();
+        if on {
+            self.learn_names();
+        }
+        presentation::set(on);
+        let text = if on {
+            "presentation-on"
+        } else {
+            "presentation-off"
+        };
+        self.toasts.push(ToastLevel::Info, self.services.t(text));
+    }
+
+    fn learn_names(&mut self) {
+        presentation::learn(self.services.connections.read().all());
+        self.names_learned = Instant::now();
+    }
+
+    /// The title bar's mark while presentation mode is on: a click ends it.
+    fn presentation_mark(&mut self, ui: &mut egui::Ui) {
+        if !presentation::on() {
+            return;
+        }
+        let theme = self.theme.clone();
+        let icon = hs_ui::icons::ph::PRESENTATION;
+        if hs_ui::form::icon_button(ui, &theme, icon, 20.0, true)
+            .tip(self.services.t("presentation-tip"))
+            .clicked()
+        {
+            self.toggle_presentation();
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let s = self.services.clone();
         let theme = self.theme.clone();
@@ -4260,7 +4772,7 @@ impl HyperStackApp {
                     {
                         self.dock_open = !self.dock_open;
                     }
-                    ui.label(text(self.status.clone()));
+                    ui.label(text(shown(&self.status).into_owned()));
                     // What is under way: the newest running job, with its
                     // percentage when it reports one. A glyph, not a
                     // spinner: egui's spinner asks for a repaint on every
@@ -4273,12 +4785,16 @@ impl HyperStackApp {
                         ui.label(text(format!(
                             "{} {}",
                             hs_ui::icons::ph::CIRCLE_NOTCH,
-                            loading_text(&s.i18n, &running)
+                            shown(&loading_text(&s.i18n, &running))
                         )));
                     }
                     if let Some(title) = s.jobs.serving() {
                         ui.separator();
-                        ui.label(text(format!("{} {title}", hs_ui::icons::ph::HARD_DRIVES)));
+                        ui.label(text(format!(
+                            "{} {}",
+                            hs_ui::icons::ph::HARD_DRIVES,
+                            shown(&title)
+                        )));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
@@ -4364,6 +4880,14 @@ impl HyperStackApp {
                 self.open_settings(settings_ui::Page::by_key(key));
             }
             HomeRequest::RunAction(a) => self.run_action(a),
+            HomeRequest::Go(to) => {
+                use hs_core::timeline::Goto;
+                match to {
+                    Goto::Tab(origin) => self.jump_to_problem(&origin),
+                    Goto::Tool(jump) => self.open_tool(&jump.tool, Some(jump.request)),
+                    Goto::AuditLog => self.run_action("app.audit"),
+                }
+            }
         }
     }
 
@@ -4572,6 +5096,37 @@ impl HyperStackApp {
                 }));
             }
             ShellAsk::ExportSettings => self.export_settings_to(path),
+            ShellAsk::ImportSshConfig => {
+                let too_big = self.services.t("ssh-import-too-big");
+                self.file_work.push(rt.offload(move || {
+                    // A config is typed by hand: a file far larger is
+                    // not one, and is not read into memory to find out.
+                    let size = std::fs::metadata(&path).map(|m| m.len());
+                    ShellLanded::SshHosts(match size {
+                        Ok(n) if n > hs_ssh::openssh::MAX_BYTES => Err(too_big),
+                        Ok(_) => std::fs::read_to_string(&path)
+                            .map(|text| hs_ssh::openssh::parse(&text))
+                            .map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
+                    })
+                }));
+            }
+            ShellAsk::ImportDbeaver => {
+                let too_big = self.services.t("db-import-too-big");
+                let not_one = self.services.t("db-import-not-one");
+                self.file_work.push(rt.offload(move || {
+                    let size = std::fs::metadata(&path).map(|m| m.len());
+                    ShellLanded::DbConnections(match size {
+                        Ok(n) if n > tool_db::dbeaver::MAX_BYTES => Err(too_big),
+                        Ok(_) => std::fs::read_to_string(&path)
+                            .map_err(|e| e.to_string())
+                            // What the parser says of a wrong file names
+                            // JSON; the toast says what was expected.
+                            .and_then(|text| tool_db::dbeaver::parse(&text).map_err(|_| not_one)),
+                        Err(e) => Err(e.to_string()),
+                    })
+                }));
+            }
             ShellAsk::ImportSettings => {
                 self.file_work.push(rt.offload(move || {
                     ShellLanded::Settings(
@@ -4632,7 +5187,11 @@ impl HyperStackApp {
                 ShellLanded::Written(Ok(msg)) => self.toasts.push(ToastLevel::Success, msg),
                 ShellLanded::Written(Err(e))
                 | ShellLanded::Environment(Err(e))
+                | ShellLanded::SshHosts(Err(e))
+                | ShellLanded::DbConnections(Err(e))
                 | ShellLanded::Settings(Err(e)) => self.toasts.push(ToastLevel::Error, e),
+                ShellLanded::SshHosts(Ok(hosts)) => self.ssh_hosts_read(hosts),
+                ShellLanded::DbConnections(Ok(read)) => self.db_connections_read(read),
                 ShellLanded::Environment(Ok((name, imported))) => {
                     self.apply_imported_environment(name, imported)
                 }
@@ -5055,6 +5614,7 @@ impl HyperStackApp {
         let mut close = false;
         let mut clear = false;
         let mut remove: Option<usize> = None;
+        let mut open: Option<hs_ui::toast::Opens> = None;
         let just_opened = std::mem::take(&mut self.notifications_opened_this_frame);
         let response = egui::Area::new(egui::Id::new("hs-notifications"))
             .order(egui::Order::Foreground)
@@ -5114,6 +5674,9 @@ impl HyperStackApp {
                         } else {
                             egui::ScrollArea::vertical()
                                 .max_height(360.0)
+                                // An area keeps the height it had, so the
+                                // list has to ask for its own (BUG-0222).
+                                .min_scrolled_height(360.0)
                                 .show(ui, |ui| {
                                     let count = history.len();
                                     for (k, item) in history.iter().rev().take(100).enumerate() {
@@ -5132,49 +5695,71 @@ impl HyperStackApp {
                                         let row = ui.horizontal_top(|ui| {
                                             ui.colored_label(colour, icon);
                                             ui.vertical(|ui| {
-                                                ui.add(egui::Label::new(&item.text).wrap());
+                                                let text = hs_core::presentation::shown(&item.text);
+                                                // Text that can be selected takes
+                                                // the click from its row.
+                                                let label = egui::Label::new(text).wrap();
+                                                ui.add(match item.opens {
+                                                    Some(_) => label.selectable(false),
+                                                    None => label,
+                                                });
                                                 let elapsed =
                                                     item.at.elapsed().as_secs().to_string();
                                                 let relative = self.services.i18n.t_args(
                                                     "notifications-seconds-ago",
                                                     &[("n", &elapsed)],
                                                 );
-                                                ui.label(
+                                                let relative = egui::Label::new(
                                                     egui::RichText::new(relative)
                                                         .small()
                                                         .color(theme.text_muted),
                                                 );
+                                                ui.add(match item.opens {
+                                                    Some(_) => relative.selectable(false),
+                                                    None => relative,
+                                                });
                                             });
                                         });
                                         // Remove one, or Clear All behind its
                                         // confirmation, from a right-click
                                         // (CR-0067).
-                                        row.response.interact(egui::Sense::click()).context_menu(
-                                            |ui| {
-                                                if ui
-                                                    .button(format!(
-                                                        "{} {}",
-                                                        hs_ui::icons::ph::TRASH,
-                                                        self.services.t("remove")
-                                                    ))
-                                                    .clicked()
-                                                {
-                                                    remove = Some(count - 1 - k);
-                                                    ui.close();
+                                        let row = row.response.interact(egui::Sense::click());
+                                        let row = match &item.opens {
+                                            Some(o) => {
+                                                let row = row
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .tip(self.services.t("notifications-open"));
+                                                if row.clicked() {
+                                                    open = Some(o.clone());
                                                 }
-                                                if ui
-                                                    .button(format!(
-                                                        "{} {}",
-                                                        hs_ui::icons::ph::BROOM,
-                                                        self.services.t("notifications-clear")
-                                                    ))
-                                                    .clicked()
-                                                {
-                                                    clear = true;
-                                                    ui.close();
-                                                }
-                                            },
-                                        );
+                                                row
+                                            }
+                                            None => row,
+                                        };
+                                        row.context_menu(|ui| {
+                                            if ui
+                                                .button(format!(
+                                                    "{} {}",
+                                                    hs_ui::icons::ph::TRASH,
+                                                    self.services.t("remove")
+                                                ))
+                                                .clicked()
+                                            {
+                                                remove = Some(count - 1 - k);
+                                                ui.close();
+                                            }
+                                            if ui
+                                                .button(format!(
+                                                    "{} {}",
+                                                    hs_ui::icons::ph::BROOM,
+                                                    self.services.t("notifications-clear")
+                                                ))
+                                                .clicked()
+                                            {
+                                                clear = true;
+                                                ui.close();
+                                            }
+                                        });
                                         ui.separator();
                                     }
                                 });
@@ -5191,6 +5776,10 @@ impl HyperStackApp {
         }
         if clear {
             self.confirm_clear_notifications = true;
+        }
+        if let Some(o) = open {
+            self.open_notified(&o);
+            close = true;
         }
         if close {
             self.notifications_open = false;
@@ -5209,8 +5798,10 @@ impl eframe::App for HyperStackApp {
         // From here a tool's `Drop` ends its child processes in place
         // rather than on a thread that would not outlive the exit.
         hs_core::runtime::begin_shutdown();
+        self.settle_held_connections(true);
         self.tabs.tabs.clear();
         self.parked.clear();
+        self.services.audit.flush(std::time::Duration::from_secs(3));
         // The process leaves through `std::process::exit`, which runs no
         // destructors: flush the log here or its last lines are lost.
         self.logging.flush();
@@ -5227,6 +5818,11 @@ impl eframe::App for HyperStackApp {
         }
     }
 
+    /// Runs for a hidden window too, which `ui` does not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tell_finished(ctx);
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         // Reported when it goes out of scope, if the frame held the window.
         let _watch = crate::stall::Frame::start();
@@ -5237,11 +5833,21 @@ impl eframe::App for HyperStackApp {
             self.toasts.push(level, text);
         }
         self.take_file_answer(ctx);
+        // The names presentation mode hides follow the saved connections:
+        // looked at again each second, as a workspace, an import or an
+        // edit can each change them.
+        if presentation::on() && self.names_learned.elapsed() >= Duration::from_secs(1) {
+            self.learn_names();
+        }
         // A workspace picked on an earlier frame, now that the frame
         // saying so has been shown.
         if let Some((name, true)) = self.switching.clone() {
             self.switching = None;
+            // The connections are the workspace's: what is held belongs
+            // to the one being left.
+            self.settle_held_connections(true);
             self.switch_to_workspace(&name);
+            self.home.lock().guide = guide_due(&self.services);
         }
         // The CJK fallback, once the scan thread has looked for it: the
         // fonts installed at start-up did not have it yet (BUG-0105).
@@ -5285,6 +5891,18 @@ impl eframe::App for HyperStackApp {
         if ctx.input(|i| !i.events.is_empty() || i.pointer.any_down()) {
             self.last_input = Instant::now();
         }
+        if hs_ui::varpeek::take_secret_copied(ctx) {
+            let after = self
+                .services
+                .settings
+                .read()
+                .security
+                .clear_clipboard_after_seconds;
+            // 0 means "leave it alone", which is the only honest reading of
+            // a zero timer.
+            self.clear_clipboard_at =
+                (after > 0).then(|| Instant::now() + Duration::from_secs(u64::from(after)));
+        }
         // A copied secret does not sit on the clipboard for ever.
         if let Some(at) = self.clear_clipboard_at
             && Instant::now() >= at
@@ -5323,6 +5941,7 @@ impl eframe::App for HyperStackApp {
             }
             self.pending_actions.extend(actions);
             if events.iter().any(|e| matches!(e, Event::SettingsChanged)) {
+                hs_git::trust::load(&self.services.settings.read());
                 let zoom = self.services.settings.read().appearance.ui_zoom;
                 ctx.set_zoom_factor(zoom);
             }
@@ -5619,6 +6238,11 @@ impl eframe::App for HyperStackApp {
             self.browser_host
                 .sync(frame, ctx, &self.browser_hub, overlay, &blocklist)
         });
+        let covered = overlay || egui::Popup::is_any_open(ctx);
+        let dir = self.services.paths.cache_dir().join("mail-view");
+        crate::stall::timed("email", "width view", || {
+            self.mail_view.sync(frame, ctx, covered, &dir)
+        });
 
         // Overlays.
         let labels = PaletteLabels {
@@ -5717,9 +6341,7 @@ impl eframe::App for HyperStackApp {
                             .remove(&id)
                             .map_err(hs_core::connections::RemoveError::Storage)
                     } else {
-                        s.connections
-                            .write()
-                            .remove_with_secrets(&id, s.secrets.as_ref())
+                        self.remove_connection_held(&id, &name)
                     };
                     match res {
                         Ok(()) => {
@@ -5750,6 +6372,67 @@ impl eframe::App for HyperStackApp {
                     self.settings_ui.lock().state.confirm_delete = None;
                 }
                 DialogResult::Cancel => self.settings_ui.lock().state.confirm_delete = None,
+                DialogResult::Open => {}
+            }
+        }
+        if let Some(hosts) = self.ssh_import.clone() {
+            let s = self.services.clone();
+            let skipped = hosts.iter().filter(|h| !h.skipped.is_empty()).count();
+            let mut body = s
+                .i18n
+                .t_args("ssh-import-confirm", &[("n", &hosts.len().to_string())]);
+            if skipped > 0 {
+                body.push(' ');
+                body.push_str(
+                    &s.i18n
+                        .t_args("ssh-import-skipped", &[("n", &skipped.to_string())]),
+                );
+            }
+            match dialog::confirm(
+                ctx,
+                &self.theme,
+                "ssh-import",
+                &s.t("ssh-import-title"),
+                &body,
+                &s.t("ssh-import-ok"),
+                &s.t("cancel"),
+                false,
+            ) {
+                DialogResult::Ok => {
+                    self.ssh_import = None;
+                    self.import_ssh_hosts(hosts);
+                }
+                DialogResult::Cancel => self.ssh_import = None,
+                DialogResult::Open => {}
+            }
+        }
+        if let Some((found, skipped)) = self.db_import.clone() {
+            let s = self.services.clone();
+            let mut body = s
+                .i18n
+                .t_args("db-import-confirm", &[("n", &found.len().to_string())]);
+            if skipped > 0 {
+                body.push(' ');
+                body.push_str(
+                    &s.i18n
+                        .t_args("db-import-skipped", &[("n", &skipped.to_string())]),
+                );
+            }
+            match dialog::confirm(
+                ctx,
+                &self.theme,
+                "db-import",
+                &s.t("db-import-title"),
+                &body,
+                &s.t("ssh-import-ok"),
+                &s.t("cancel"),
+                false,
+            ) {
+                DialogResult::Ok => {
+                    self.db_import = None;
+                    self.import_db_connections(found);
+                }
+                DialogResult::Cancel => self.db_import = None,
                 DialogResult::Open => {}
             }
         }
@@ -5808,10 +6491,7 @@ impl eframe::App for HyperStackApp {
                 true,
             ) {
                 DialogResult::Ok => {
-                    let res = s
-                        .connections
-                        .write()
-                        .remove_with_secrets(&id, s.secrets.as_ref());
+                    let res = self.remove_connection_held(&id, &name);
                     match res {
                         Ok(()) => {
                             {
@@ -6017,7 +6697,11 @@ impl eframe::App for HyperStackApp {
         }
         self.handle_pending_actions();
         self.notification_popup(ctx);
-        self.toasts.show(ctx, &self.theme);
+        if let Some(command) = self.toasts.show(ctx, &self.theme) {
+            self.pending_actions
+                .push(Action::RunCommand { id: command });
+        }
+        self.settle_held_connections(false);
 
         self.enforce_min_size(ctx);
         // Layout persistence: debounced, and on close.
@@ -6661,6 +7345,193 @@ fn toggled_maximize(maximized: bool, inner_tabs: bool) -> Option<bool> {
         (true, _) => Some(false),
         (false, true) => Some(true),
         (false, false) => None,
+    }
+}
+
+/// Whether Home shows its first-run guide unasked (FEAT-0261): a
+/// workspace with no connection in it, until the guide is hidden.
+fn guide_due(s: &Services) -> bool {
+    !s.settings.read().general.guide_hidden && s.connections.read().all().is_empty()
+}
+
+/// The hosts not saved yet. A connection's file is named by its name's
+/// slug, so a host whose slug an SSH connection (or an earlier host of
+/// the same file) already has is left out: `web`, `WEB` and `web.` would
+/// all write one file.
+fn new_ssh_hosts(
+    connections: &hs_core::connections::Connections,
+    hosts: Vec<hs_ssh::openssh::Host>,
+) -> Vec<hs_ssh::openssh::Host> {
+    let mut taken: std::collections::HashSet<String> = connections
+        .all()
+        .iter()
+        .filter(|c| c.kind == "ssh")
+        .map(|c| hs_core::storage::slug(&c.name))
+        .collect();
+    hosts
+        .into_iter()
+        .filter(|h| taken.insert(hs_core::storage::slug(&h.alias)))
+        .collect()
+}
+
+/// An imported host as a connection profile, named by its alias.
+fn ssh_profile(host: &hs_ssh::openssh::Host) -> hs_core::connections::ConnectionProfile {
+    let mut profile = hs_core::connections::ConnectionProfile {
+        name: host.alias.clone(),
+        kind: "ssh".into(),
+        ..Default::default()
+    };
+    host.fields.write_into(&mut profile.fields);
+    profile
+}
+
+/// The DBeaver connections not saved yet: one whose name's slug a
+/// database connection (or an earlier one of the file) already has is
+/// left out, as for SSH hosts.
+fn new_db_connections(
+    connections: &hs_core::connections::Connections,
+    found: Vec<tool_db::dbeaver::Found>,
+) -> Vec<tool_db::dbeaver::Found> {
+    let mut taken: std::collections::HashSet<String> = connections
+        .all()
+        .iter()
+        .filter(|c| c.kind == "db")
+        .map(|c| hs_core::storage::slug(&c.name))
+        .collect();
+    found
+        .into_iter()
+        .filter(|f| taken.insert(hs_core::storage::slug(&f.name)))
+        .collect()
+}
+
+/// An imported DBeaver connection as a profile, in DBeaver's folder.
+fn db_profile(found: &tool_db::dbeaver::Found) -> hs_core::connections::ConnectionProfile {
+    let mut profile = hs_core::connections::ConnectionProfile {
+        name: found.name.clone(),
+        kind: "db".into(),
+        folder: found.folder.clone(),
+        ..Default::default()
+    };
+    found.fields.write_into(&mut profile.fields);
+    profile
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use std::sync::Arc;
+
+    use hs_core::paths::DataDir;
+    use hs_core::runtime::NoopWaker;
+    use hs_core::secrets::KdfParams;
+
+    use super::{guide_due, new_ssh_hosts, ssh_profile};
+
+    const CONFIG: &str = "Host web\n  HostName web.example.com\n  User deploy\n  Port 2200\n  IdentityFile ~/.ssh/id_web\n\nHost db\n  ProxyJump web\n";
+
+    /// FEAT-0261: the guide shows unasked for a workspace with no
+    /// connection, and never again once it was hidden or one exists.
+    #[test]
+    fn the_guide_is_due_for_an_empty_workspace_and_not_shown_twice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        assert!(guide_due(s), "an empty workspace");
+
+        // Hidden: it stays hidden through a restart, empty or not.
+        s.settings.write().general.guide_hidden = true;
+        s.save_settings().unwrap();
+        assert!(!guide_due(s));
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let again =
+            crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        assert!(again.services.settings.read().general.guide_hidden);
+        assert!(!guide_due(&again.services), "not shown twice");
+
+        // Not hidden, but no longer empty.
+        s.settings.write().general.guide_hidden = false;
+        let hosts = hs_ssh::openssh::parse(CONFIG);
+        s.connections
+            .write()
+            .upsert(ssh_profile(&hosts[0]))
+            .unwrap();
+        assert!(!guide_due(s));
+    }
+
+    /// An imported host is an SSH connection with what the config said,
+    /// no password, and is not offered a second time; a file with no
+    /// hosts offers nothing.
+    #[test]
+    fn imported_hosts_become_connections_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut conns = hs_core::connections::Connections::load(tmp.path());
+        assert!(new_ssh_hosts(&conns, hs_ssh::openssh::parse("# empty\n")).is_empty());
+
+        let hosts = hs_ssh::openssh::parse(CONFIG);
+        let fresh = new_ssh_hosts(&conns, hosts.clone());
+        assert_eq!(fresh.len(), 2);
+        for h in &fresh {
+            conns.upsert(ssh_profile(h)).unwrap();
+        }
+        let web = conns.all().iter().find(|c| c.name == "web").unwrap();
+        assert_eq!(web.kind, "ssh");
+        let f = hs_ssh::SshFields::from_table(&web.fields);
+        assert_eq!(
+            (f.host.as_str(), f.user.as_str(), f.port, f.auth.as_str()),
+            ("web.example.com", "deploy", 2200, "key")
+        );
+        assert_eq!(f.key_path, "~/.ssh/id_web");
+        assert!(f.password.is_empty() && web.secret_refs().is_empty());
+        let db = conns.all().iter().find(|c| c.name == "db").unwrap();
+        assert_eq!(hs_ssh::SshFields::from_table(&db.fields).auth, "agent");
+
+        // The same file again: every host is saved, whatever its case.
+        let mut shouted = hosts;
+        shouted[0].alias = "WEB".into();
+        assert!(new_ssh_hosts(&conns, shouted).is_empty());
+        // Two names that would be one file: the first is taken.
+        let twins = hs_ssh::openssh::parse("Host app.1 app-1 app_1\n");
+        let fresh = new_ssh_hosts(&conns, twins);
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0].alias, "app.1");
+    }
+
+    /// FEAT-0264: a DBeaver connection becomes a database connection in
+    /// its folder, without a password; one already saved is left alone,
+    /// and so is a second of the same name in the file.
+    #[test]
+    fn a_dbeaver_connection_already_saved_is_left_alone() {
+        use super::{db_profile, new_db_connections};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        let file = r#"{"connections": {
+          "a": {"provider": "postgresql", "driver": "postgres-jdbc", "name": "Shop", "folder": "Dev",
+                "configuration": {"host": "db.example.com", "port": "5433", "database": "shop", "user": "app"}},
+          "b": {"provider": "mysql", "driver": "mysql8", "name": "Blog",
+                "configuration": {"host": "localhost", "database": "blog"}},
+          "c": {"provider": "mysql", "driver": "mysql8", "name": "blog",
+                "configuration": {"host": "other", "database": "blog"}}
+        }}"#;
+        let read = tool_db::dbeaver::parse(file).unwrap();
+        let fresh = new_db_connections(&s.connections.read(), read.connections.clone());
+        assert_eq!(fresh.len(), 2, "two of one name write one file");
+        for f in &fresh {
+            s.connections.write().upsert(db_profile(f)).unwrap();
+        }
+        let saved = s.connections.read().all().to_vec();
+        let shop = saved.iter().find(|c| c.name == "Shop").unwrap();
+        assert_eq!((shop.kind.as_str(), shop.folder.as_str()), ("db", "Dev"));
+        let fields = tool_db::profile::DbFields::from_table(&shop.fields);
+        assert_eq!(fields.host, "db.example.com");
+        assert_eq!((fields.port, fields.user.as_str()), (5433, "app"));
+        assert_eq!(fields.password, "");
+        assert!(shop.secret_refs().is_empty());
+
+        // The same file again: nothing is new.
+        assert!(new_db_connections(&s.connections.read(), read.connections).is_empty());
     }
 }
 

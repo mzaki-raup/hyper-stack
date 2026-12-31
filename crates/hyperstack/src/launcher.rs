@@ -2,6 +2,7 @@
 
 use egui::{CornerRadius, Vec2};
 use hs_core::Services;
+use hs_core::presentation::shown;
 use hs_core::tool::{ToolCategory, ToolDescriptor};
 use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
@@ -282,7 +283,7 @@ pub fn side(
                     let r = ui.add(
                         egui::Button::new((
                             mark,
-                            egui::Atom::from(title.as_str()),
+                            egui::Atom::from(shown(title).into_owned()),
                             egui::Atom::grow(),
                         ))
                         .frame(false)
@@ -385,7 +386,7 @@ fn section_heading(ui: &mut egui::Ui, theme: &Theme, text: &str) -> egui::Respon
 
 /// The colour a connection kind is shown in, so a glance at Home sorts the
 /// databases from the shells without reading a word.
-fn kind_colour(theme: &Theme, kind: &str) -> egui::Color32 {
+pub(crate) fn kind_colour(theme: &Theme, kind: &str) -> egui::Color32 {
     let c = match kind {
         "ssh" => egui::Color32::from_rgb(0x4A, 0x90, 0xD9),
         "db" => egui::Color32::from_rgb(0x8B, 0x5C, 0xF6),
@@ -432,7 +433,7 @@ fn pill(
     let font = egui::FontId::proportional(13.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_string(), font.clone(), colour);
+        .layout_no_wrap(shown(text).into_owned(), font.clone(), colour);
     let size = Vec2::new(galley.size().x + 22.0, 28.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
     let bg = if r.hovered() {

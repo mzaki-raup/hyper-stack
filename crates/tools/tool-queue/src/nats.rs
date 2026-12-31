@@ -27,6 +27,18 @@ pub struct Nats {
     info: ServerInfo,
 }
 
+fn settings(c: &async_nats::jetstream::stream::Config) -> Vec<(&'static str, String)> {
+    vec![
+        ("queue-col-subjects", c.subjects.join(", ")),
+        ("queue-set-retention", format!("{:?}", c.retention)),
+        ("queue-set-storage", format!("{:?}", c.storage)),
+        ("queue-set-replicas", c.num_replicas.to_string()),
+        ("queue-set-max-messages", c.max_messages.to_string()),
+        ("queue-set-max-bytes", c.max_bytes.to_string()),
+        ("queue-set-max-age", format!("{} s", c.max_age.as_secs())),
+    ]
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -90,6 +102,7 @@ impl Driver for Nats {
             delete: false,
             bindings: false,
             peek_from: true,
+            send_back: false,
         }
     }
 
@@ -122,6 +135,7 @@ impl Driver for Nats {
                     info.config.subjects.join(", "),
                 ],
                 depth: Some(s.messages),
+                settings: settings(&info.config),
             });
         }
         destinations.sort_by(|a, b| a.name.cmp(&b.name));

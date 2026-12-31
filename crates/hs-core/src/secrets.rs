@@ -98,6 +98,9 @@ pub struct VaultStore {
     path: PathBuf,
     params: KdfParams,
     state: Mutex<Option<Unlocked>>,
+    /// Told every value given out or taken in, so a log line that holds
+    /// one shows `***` (BUG-0197).
+    redactor: crate::logging::Redactor,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -127,7 +130,13 @@ impl VaultStore {
             path: path.to_path_buf(),
             params,
             state: Mutex::new(None),
+            redactor: Default::default(),
         }
+    }
+
+    /// The redactor this vault tells its values to.
+    pub fn redactor(&self) -> &crate::logging::Redactor {
+        &self.redactor
     }
 
     fn derive(
@@ -318,13 +327,16 @@ impl SecretStore for VaultStore {
     fn get(&self, r: &SecretRef) -> Result<SecretString> {
         let guard = self.state.lock();
         let u = guard.as_ref().ok_or(SecretError::Locked)?;
-        u.entries
+        let e = u
+            .entries
             .get(&r.0)
-            .map(|e| SecretString::from(e.value.clone()))
-            .ok_or_else(|| SecretError::NotFound(r.0.clone()))
+            .ok_or_else(|| SecretError::NotFound(r.0.clone()))?;
+        self.redactor.add(&e.value);
+        Ok(SecretString::from(e.value.clone()))
     }
 
     fn set(&self, r: &SecretRef, label: &str, value: &SecretString) -> Result<()> {
+        self.redactor.add(value.expose_secret());
         let mut guard = self.state.lock();
         let u = guard.as_mut().ok_or(SecretError::Locked)?;
         u.entries.insert(

@@ -45,6 +45,8 @@ HyperStack\
     ├── workspaces\
     │   └── default\             # built-in workspace, created on first run (layout below)
     ├── history.sqlite           # queries, requests, commands, recent files, job log (optionally encrypted)
+    ├── audit\YYYY-MM.jsonl      # writes and destructive commands, no values (docs/06, FEAT-0228)
+    ├── local-history\           # earlier versions of files saved in the Editor (docs/tools/editor.md, FEAT-0253)
     ├── cache\                   # icons, schema caches, S3 listings, OpenAPI specs, response bodies
     ├── tmp\                     # scratch files; cleared on start
     ├── logs\hyperstack.YYYY-MM-DD.log
@@ -98,6 +100,7 @@ user points a workspace at a repo's `.hyperstack/` folder:
 ├── queries/
 │   └── orders-staging/top-customers.sql   # front-matter header for metadata
 ├── snippets/*.toml
+├── chains.toml                  # Devtools chains: name and steps, never an input (FEAT-0258)
 ├── tab-groups/*.toml
 ├── layout.json                  # last layout; gitignored by default (template .gitignore written)
 └── .gitignore                   # layout.json, *.local.toml
@@ -350,11 +353,18 @@ startup when more than 20 % free.
 | Insomnia v4 export, Bruno folders | same | Bruno's `.bru` grammar is simple |
 | OpenAPI 3.x (JSON/YAML), Swagger 2 | servers → api connection, operations → requests with example bodies, schemas kept for completion | re-sync keeps user edits via `seq` and id mapping |
 | curl command | single request | from clipboard |
-| `~/.ssh/config` | hosts, users, ports, identity files, ProxyJump | watch and offer re-import |
+| `~/.ssh/config` | hosts, users, ports, identity files, ProxyJump | watch and offer re-import. **Built (FEAT-0261):** a config the user picks - hosts, users, ports and the first identity file; ProxyJump is counted and left out, the file is not watched |
 | `~/.aws/credentials` + `config` | S3 profiles | secrets go straight to the vault |
-| DBeaver `data-sources.json`, `.pgpass`, `.my.cnf`, DataGrip (partial) | DB connections | passwords are not importable from DBeaver's encrypted store; prompt |
+| DBeaver `data-sources.json`, `.pgpass`, `.my.cnf`, DataGrip (partial) | DB connections | passwords are not importable from DBeaver's encrypted store; prompt. **Built (FEAT-0264):** a `data-sources.json` the user picks - name, folder, engine, host, port, database and the user where the file has one; 4 MiB and 2000 connections at most; no password is read and the credentials file is never opened; a connection of an engine with no driver, or with no name or host, is counted and left out; one whose name is saved already is left alone. `.pgpass`, `.my.cnf` and DataGrip are not built. |
 | Docker contexts, kubeconfig | docker / k8s connections | |
 | `.env` files | environment variables | option to mark keys matching `/(pass|secret|token|key)/i` as secrets |
+
+Home's first-run guide (docs/04, addendum 2026-12-31) offers the importers
+that are built, and reads nothing until one is used. Whether it was hidden is
+`general.guide_hidden` in `settings.toml`; the row density is
+`appearance.density` (`comfortable` or `compact`). A deleted item held for
+Undo (FEAT-0262) is held in memory only: nothing is written for it, and a
+removed connection's secrets leave the vault when its toast goes.
 
 Exports: whole workspace folder (already files), Postman collection JSON,
 OpenAPI from a collection (FEAT-0225), CSV/JSON/SQL from results.

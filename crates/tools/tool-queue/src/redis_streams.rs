@@ -254,6 +254,7 @@ impl Driver for Streams {
             delete: true,
             bindings: false,
             peek_from: true,
+            send_back: false,
         }
     }
 
@@ -288,6 +289,7 @@ impl Driver for Streams {
                     last,
                 ],
                 depth: Some(length),
+                settings: Vec::new(),
             });
         }
         Ok(Listing {

@@ -347,15 +347,19 @@ pub(crate) fn show(
         hs_ui::toolbar::label(ui, s.t("api-run-iterations"));
         ui.add_enabled(
             !running,
-            egui::DragValue::new(&mut v.options.iterations).range(1..=runner::MAX_ITERATIONS),
+            hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut v.options.iterations).range(1..=runner::MAX_ITERATIONS),
+            ),
         );
         ui.add_space(form::OPTION_GAP);
         hs_ui::toolbar::label(ui, s.t("api-run-delay"));
         ui.add_enabled(
             !running,
-            egui::DragValue::new(&mut v.options.delay_ms)
-                .range(0..=60_000)
-                .speed(10),
+            hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut v.options.delay_ms)
+                    .range(0..=60_000)
+                    .speed(10),
+            ),
         );
         ui.add_space(form::OPTION_GAP);
         ui.add_enabled(
@@ -591,7 +595,7 @@ pub(crate) fn show(
         theme,
         columns: &columns,
         rows: &v.cells,
-        row_height: hs_ui::table::ROW_HEIGHT,
+        row_height: hs_ui::table::row_height(),
         show_filter: false,
         copy_row_label: &s.t("table-copy-row"),
         built_in_menu: true,

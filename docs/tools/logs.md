@@ -133,7 +133,10 @@ trait LogSource: Send {
   second; backward paging reads blocks lazily.
 - **Window**: the UI keeps a bounded window of parsed `Record`s (default
   200 k) around the viewport; older records are dropped and re-parsed on
-  demand from the index.
+  demand from the index. Records are cut from the front in blocks and lines
+  read in blocks of 1,000, the window's lock let go between them; what has
+  been looked at (alerts, problem reports) is a mark counted from the first
+  record ever read, so it goes on once the window is full (BUG-0213).
 - **Follow**: new bytes are parsed incrementally; when the user is scrolled to
   the bottom the view sticks; otherwise a "▲ N new lines" badge appears and
   clicking it jumps down. Pause stops rendering but keeps reading.
@@ -331,6 +334,10 @@ Results land in a panel under the record detail: grouped by tool, with the
 time, a one-line preview and a jump that opens the right tab through
 `OpenRequest`. This replaces §11's separate "look up in Redis" and "open
 request" ideas, which were the same action seen from two ends.
+
+**Open Timeline Here** (2026-12-29, FEAT-0235), on a record that has a time
+and in the palette, opens Home's Incident Timeline around that time. The
+errors of every open tab are one of its sources (docs/04).
 
 ### 15.4 Redaction rules
 
@@ -1230,3 +1237,41 @@ pattern, a server address, an event log's name, pasted text. The grey
 text in an empty field is an example, never a value. A connection picked
 for one kind of source is dropped when the kind changes to one that takes
 another kind of connection; the two SSH kinds and journald share theirs.
+
+## 23. Patterns (FEAT-0250, 2026-12-30)
+
+Collapse Repeats (§15.5) folds only neighbours and Compare Windows (§15.8)
+needs two windows. **Patterns** (toolbar, `logs.patterns`,
+Ctrl+Alt+Shift+2) is a panel under the list with one row for every kind of
+message in the tab: the count, the worst level it came at, when it was
+first and last seen, and the message with its varying parts as
+placeholders (the shape key of §15.5).
+
+- **Order:** the worst level first, then the most frequent; a click on a
+  column's title sorts by it.
+- **New since:** a time, typed as in Jump to Time or taken from the
+  selected record. What is typed is on the clock the list shows: `HH:MM`
+  is today, and a date and time without a zone is local while the list is.
+  A pattern first seen at or after it is **New**, and
+  Only New leaves the others out. "First seen" is the first of the records
+  the tab has read: Load Older can move it back. A pattern whose records
+  carry no time is never new.
+- **A click filters the list to the pattern**, through a filter of its own
+  kind (`pattern` chip) that finds exactly the messages of that shape; a
+  click on the same row takes the filter off. The panel counts what the
+  *other* filters let through, so it does not shrink to the row clicked.
+- **Off the UI thread.** Shaping a message runs a dozen regexes. The panel's
+  reader takes 2,000 records at a time out of the window, shapes them on a
+  worker thread, and shows what it has so far; a followed source is read
+  on from where it was. Closing the panel or the tab stops it. It is not a
+  Job in the dock: following a source would put one there every second.
+- **In a low window** the list, a record's detail and Patterns do not all
+  fit; the detail then waits until Patterns is closed.
+- **Counts are of what was read**, records the window has since dropped
+  (§5) included. Load Older and a changed parser start the count anew.
+- **Bounds:** the first 2,000 bytes of a message are shaped and 400 of its
+  shape kept, the cut shown as `…`; 5,000 patterns, and what is past them
+  is counted in one line that says so.
+- **Secrets:** a message is masked by the redaction rules (§15.4) *before*
+  it is shaped, whether Mask Secrets is on or not, because a pattern
+  becomes a filter and filters are saved. A masked part matches anything.

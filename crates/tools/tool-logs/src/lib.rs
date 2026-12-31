@@ -16,12 +16,15 @@ pub mod filter;
 pub mod grafana;
 pub mod http;
 pub mod parse;
+pub mod patterns;
 pub mod redact;
 pub mod searcher;
 pub mod services;
 pub mod shape;
 pub mod source;
+pub mod timeline;
 pub mod ui;
 pub mod views;
+pub mod window;
 
 pub use ui::{DESCRIPTOR, GOTO_MIME, LogsFactory, LogsTool, SPEC_MIME, State};

@@ -60,6 +60,25 @@ pub struct RunStmt {
     pub offset: usize,
 }
 
+/// Where the end of a run is told: the shell says so when the user is in
+/// another window (FEAT-0231).
+pub struct Ended {
+    pub jobs: hs_core::jobs::Jobs,
+    pub tab: u64,
+    pub title: String,
+}
+
+impl Ended {
+    fn say(self, took: Duration, ok: bool) {
+        self.jobs.report(hs_core::jobs::Finished {
+            kind: hs_core::jobs::FinishedKind::Work { took, ok },
+            tool: "db".into(),
+            title: self.title,
+            tab: Some(self.tab),
+        });
+    }
+}
+
 pub enum Cmd {
     /// Run statements in order, stopping at the first error. `begin_first`
     /// opens a transaction when none is open (manual-commit mode).
@@ -68,10 +87,12 @@ pub enum Cmd {
         limit: Option<usize>,
         timeout: Option<Duration>,
         begin_first: bool,
+        audit: hs_core::audit::Scope,
+        ended: Ended,
     },
     /// A transaction-control statement (COMMIT, ROLLBACK) reported as a
     /// message, not a result tab.
-    Control(String),
+    Control(String, hs_core::audit::Scope),
     Introspect {
         node: String,
         scope: Scope,
@@ -239,6 +260,32 @@ async fn exec(
     }
 }
 
+/// Put a statement that is not a read in the audit log. Of the session
+/// statements only COMMIT and ROLLBACK are, which decide what the writes
+/// before them came to.
+fn record<T>(
+    audit: &hs_core::audit::Scope,
+    sql: &str,
+    class: Class,
+    engine: driver::Engine,
+    result: &Result<T, DbError>,
+) {
+    let word = sql.split_whitespace().next().unwrap_or_default();
+    let ends = ["commit", "rollback"]
+        .iter()
+        .any(|w| word.trim_end_matches(';').eq_ignore_ascii_case(w));
+    if class == Class::Read || (class == Class::Session && !ends) {
+        return;
+    }
+    let target = crate::sql::classify(sql, engine).target;
+    audit.statement(
+        sql,
+        engine.quotes_names(),
+        &target.unwrap_or_default(),
+        result,
+    );
+}
+
 /// Connect and serve commands until the channel closes (tab closed or
 /// reconnecting). Returns the command sender for the UI.
 pub fn spawn(
@@ -262,6 +309,7 @@ pub fn spawn(
             Ok(c) => c,
             Err(e) => return fail(e),
         };
+        let engine = cfg.engine;
         let mut session = match driver::connect(&cfg).await {
             Ok(s) => s,
             Err(e) => return fail(e.to_string()),
@@ -279,7 +327,10 @@ pub fn spawn(
                     limit,
                     timeout,
                     begin_first,
+                    audit,
+                    ended,
                 } => {
+                    let started = std::time::Instant::now();
                     if begin_first && !session.in_transaction() {
                         let mut sink = driver::Collect::default();
                         if let Err(e) = session.execute("BEGIN", &mut sink).await {
@@ -306,6 +357,7 @@ pub fn spawn(
                             waker: &waker,
                         };
                         let r = exec(&mut session, &st.sql, &mut sink, timeout).await;
+                        record(&audit, &st.sql, st.class, engine, &r);
                         let (status, rows, error, ms) = match &r {
                             Ok(s) => (
                                 "ok",
@@ -355,10 +407,12 @@ pub fn spawn(
                     sh.in_tx = session.in_transaction();
                     drop(sh);
                     waker.request_repaint();
+                    ended.say(started.elapsed(), !failed);
                 }
-                Cmd::Control(sql) => {
+                Cmd::Control(sql, audit) => {
                     let mut sink = driver::Collect::default();
                     let r = session.execute(&sql, &mut sink).await;
+                    record(&audit, &sql, Class::Session, engine, &r);
                     let mut sh = shared.lock();
                     sh.messages.push(match r {
                         Ok(_) => (true, sql.clone()),

@@ -36,6 +36,8 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
     // Java reported "Not found" on every start until Settings -> Editor's
     // Refresh Status was pressed. Owner's report, 2026-10-18.
     hs_core::env_path::refresh();
+    // The repositories whose own filter commands were trusted (BUG-0221).
+    hs_git::trust::load(&settings);
     let i18n = Arc::new(I18n::load(&settings.general.language));
     let keymap = Keymap::load(&paths.shortcuts_file());
     let runtime = AppRuntime::new(waker).map_err(|e| e.to_string())?;
@@ -65,6 +67,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
     );
     hs_core::globals::Globals::load(&paths.globals_file()).apply_to(&mut environments);
     let secrets = Arc::new(VaultStore::new(&paths.vault_file(), kdf));
+    let audit = hs_core::audit::Audit::new(paths.audit_dir(), secrets.redactor().clone());
     let paths = Arc::new(paths);
     let version = VersionInfo::current();
     let updater = Updater::new(runtime.clone(), paths.clone(), version.clone());
@@ -81,6 +84,10 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
         open_tabs: hs_core::open_tabs::OpenTabs::new(),
         problems: hs_core::problems::Problems::new(),
         search: hs_core::search::SearchRegistry::new(),
+        compare: Default::default(),
+        runbook: Default::default(),
+        timeline: Default::default(),
+        branches: Default::default(),
         paths,
         settings: Arc::new(RwLock::new(settings)),
         runtime,
@@ -98,6 +105,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
         version,
         updater,
         tunnels,
+        audit,
     };
     // Who can answer "have you seen this token?" (docs/tools/logs.md
     // §15.3). Registered here rather than inside the tools, because a
@@ -118,6 +126,33 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
     services
         .search
         .register(Arc::new(tool_logs::searcher::TabSearcher));
+    // What Compare Environments reads from servers (FEAT-0233).
+    services
+        .compare
+        .register(Arc::new(tool_containers::compare::Images));
+    services
+        .compare
+        .register(Arc::new(tool_redis::compare::Keys));
+    services
+        .compare
+        .register(Arc::new(tool_queue::compare::Destinations));
+    // What the incident timeline asks, in the order of its lanes
+    // (FEAT-0235).
+    let timeline = &services.timeline;
+    timeline.register(Arc::new(tool_logs::timeline::Errors));
+    timeline.register(Arc::new(tool_automation::timeline::Builds));
+    timeline.register(Arc::new(tool_git::timeline::Commits));
+    timeline.register(Arc::new(tool_containers::timeline::Events));
+    timeline.register(Arc::new(hs_core::timeline::AuditLog));
+    services.branches.register(Arc::new(tool_git::start::Local));
+    services.runbook.register(Arc::new(tool_db::runbook::Sql));
+    services
+        .runbook
+        .register(Arc::new(tool_ssh::runbook::Shell));
+    services.runbook.register(Arc::new(tool_api::runbook::Http));
+    services
+        .runbook
+        .register(Arc::new(tool_containers::runbook::Restart));
     Ok(Boot {
         services,
         registry,

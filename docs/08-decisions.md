@@ -1215,7 +1215,9 @@ crate: the Logs time strip and Redis sparklines are hand-painted.
 - Metabase through `/api/…` with an API key (`x-api-key`, v0.49+) or a
   session from `/api/session`; supported v0.48 to current, gated from
   `/api/session/properties`.
-- `egui_plot` in `[workspace.dependencies]`, used by `tool-analytics` only;
+- `egui_plot` in `[workspace.dependencies]`, used by `tool-analytics` only
+  (since 2026-12-29 by `hs-ui`, whose `chart` draws for Analytics and
+  Database, FEAT-0240);
   `cargo deny` before it lands.
 - Read-only for both providers (owner, 2026-11-20): no write at all,
   Tableau's extract Refresh Now included.
@@ -1877,3 +1879,29 @@ Linux and macOS, where it has not been built here.
 two macro crates, `miette` with its own, and a second `unicode-width`.
 Client streaming, when it is asked for, needs a request body that is
 written as it goes, which `reqwest` has.
+
+## ADR-046 · A mail's own HTML is drawn in a locked web view of its own
+
+**Date** 2026-12-30 · **Status** accepted (owner: "Build it, all blocked")
+· **Ledger** FEAT-0241 · **Spec** `docs/tools/email.md`, addendum of that
+day.
+
+**Context.** How a mail looks at a phone's width cannot be told from
+cleaned text. egui draws no HTML, and a mail is a page by a stranger: it
+may hold scripts, forms, pictures that report it was opened, and links
+with tokens.
+
+| Option | For | Against |
+|---|---|---|
+| **A second WebView2 view, locked** | the engine is there already (ADR-021); no new dependency; its rendering is what many readers see | a browser process more while it is open; Windows only |
+| A view of the Browser activity | nothing new | shares cookies, scripts and network with the pages of the web |
+| An HTML renderer in Rust | the same on every platform | a new crate family, and not how a mail reader draws a mail |
+
+**Decision.** `hyperstack::mail_view` owns one `wry` view with its own
+profile folder, private mode, no scripts and a browser process without a
+network. The page is served from memory by a scheme of our own, with a
+policy header that allows only its own styles and pictures.
+`tool_email::width` holds the policy, so it is tested on every platform.
+
+**Consequences.** Remote pictures are never in this view. Three layers
+each stop what the others miss; none may be loosened without the owner.

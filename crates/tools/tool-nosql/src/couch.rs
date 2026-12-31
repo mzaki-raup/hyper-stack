@@ -186,7 +186,9 @@ impl DocStore for CouchStore {
     /// A CouchDB database holds documents directly, so it is its own
     /// container; the tree shows one child under each database.
     async fn containers(&mut self, scope: &Scope) -> Result<Vec<ContainerInfo>> {
-        let info = self.get(&format!("/{}", scope.database)).await?;
+        let info = self
+            .get(&format!("/{}", encode_id(&scope.database)))
+            .await?;
         Ok(vec![ContainerInfo {
             name: scope.database.clone(),
             kind: ContainerKind::Database,
@@ -208,7 +210,7 @@ impl DocStore for CouchStore {
                 // No selector: `_all_docs` is cheaper and needs no index.
                 let path = format!(
                     "/{}/_all_docs?include_docs=true&limit={}&skip={}",
-                    c.name,
+                    encode_id(&c.name),
                     limit + 1,
                     q.skip.max(0)
                 );
@@ -223,7 +225,9 @@ impl DocStore for CouchStore {
                     .unwrap_or_default()
             } else {
                 let body = mango_body(q, limit + 1)?;
-                let v = self.post(&format!("/{}/_find", c.name), &body).await?;
+                let v = self
+                    .post(&format!("/{}/_find", encode_id(&c.name)), &body)
+                    .await?;
                 v.get("docs")
                     .and_then(|d| d.as_array())
                     .cloned()
@@ -252,7 +256,7 @@ impl DocStore for CouchStore {
     async fn count(&mut self, c: &ContainerRef, filter: &str) -> Result<u64> {
         let selector = parse_object(filter, "selector")?;
         if selector.is_empty() {
-            let info = self.get(&format!("/{}", c.name)).await?;
+            let info = self.get(&format!("/{}", encode_id(&c.name))).await?;
             return Ok(info.get("doc_count").and_then(|v| v.as_u64()).unwrap_or(0));
         }
         // Mango has no count: ask for ids only and count what comes back.
@@ -261,7 +265,9 @@ impl DocStore for CouchStore {
             "fields": ["_id"],
             "limit": 100_000,
         });
-        let v = self.post(&format!("/{}/_find", c.name), &body).await?;
+        let v = self
+            .post(&format!("/{}/_find", encode_id(&c.name)), &body)
+            .await?;
         Ok(v.get("docs")
             .and_then(|d| d.as_array())
             .map(|a| a.len())
@@ -277,7 +283,8 @@ impl DocStore for CouchStore {
             PutMode::Insert => {
                 // Let CouchDB assign the id unless the document names one.
                 obj.shift_remove("_rev");
-                self.post(&format!("/{}", c.name), &json).await?
+                self.post(&format!("/{}", encode_id(&c.name)), &json)
+                    .await?
             }
             PutMode::Replace { rev } => {
                 let id = obj
@@ -291,7 +298,7 @@ impl DocStore for CouchStore {
                 self.send(
                     self.request(
                         reqwest::Method::PUT,
-                        &format!("/{}/{}", c.name, encode_id(&id)),
+                        &format!("/{}/{}", encode_id(&c.name), encode_id(&id)),
                     )
                     .json(&json),
                 )
@@ -330,7 +337,7 @@ impl DocStore for CouchStore {
             .ok_or_else(|| Error::msg("this document has no _rev, so it cannot be deleted"))?;
         self.send(self.request(
             reqwest::Method::DELETE,
-            &format!("/{}/{}?rev={rev}", c.name, encode_id(&doc.id)),
+            &format!("/{}/{}?rev={rev}", encode_id(&c.name), encode_id(&doc.id)),
         ))
         .await?;
         Ok(())
@@ -353,7 +360,9 @@ impl DocStore for CouchStore {
             "fields": ["_id", "_rev"],
             "limit": 100_000,
         });
-        let v = self.post(&format!("/{}/_find", c.name), &body).await?;
+        let v = self
+            .post(&format!("/{}/_find", encode_id(&c.name)), &body)
+            .await?;
         let docs = v
             .get("docs")
             .and_then(|d| d.as_array())
@@ -379,7 +388,7 @@ impl DocStore for CouchStore {
             .collect();
         let reply = self
             .post(
-                &format!("/{}/_bulk_docs", c.name),
+                &format!("/{}/_bulk_docs", encode_id(&c.name)),
                 &serde_json::json!({ "docs": marked }),
             )
             .await?;
@@ -395,7 +404,7 @@ impl DocStore for CouchStore {
     }
 
     async fn indexes(&mut self, c: &ContainerRef) -> Result<Vec<IndexInfo>> {
-        let v = self.get(&format!("/{}/_index", c.name)).await?;
+        let v = self.get(&format!("/{}/_index", encode_id(&c.name))).await?;
         Ok(v.get("indexes")
             .and_then(|i| i.as_array())
             .map(|a| {
@@ -442,7 +451,9 @@ impl DocStore for CouchStore {
         if matches!(mode, WriteMode::Upsert { .. }) {
             let keys: Vec<_> = list.iter().map(|d| d["_id"].clone()).collect();
             let body = serde_json::json!({ "keys": keys });
-            let there = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let there = self
+                .post(&format!("/{}/_all_docs", encode_id(&c.name)), &body)
+                .await?;
             let rows = there["rows"].as_array().map_or(&[][..], |r| r);
             for (d, row) in list.iter_mut().zip(rows) {
                 let gone = row["value"]["deleted"] == true;
@@ -452,7 +463,9 @@ impl DocStore for CouchStore {
             }
         }
         let body = serde_json::json!({ "docs": list });
-        let reply = self.post(&format!("/{}/_bulk_docs", c.name), &body).await?;
+        let reply = self
+            .post(&format!("/{}/_bulk_docs", encode_id(&c.name)), &body)
+            .await?;
         let rows = reply
             .as_array()
             .filter(|r| r.len() == places.len())
@@ -469,7 +482,7 @@ impl DocStore for CouchStore {
 
     async fn make_container(&mut self, c: &ContainerRef) -> Result<()> {
         match self
-            .send(self.request(reqwest::Method::PUT, &format!("/{}", c.name)))
+            .send(self.request(reqwest::Method::PUT, &format!("/{}", encode_id(&c.name))))
             .await
         {
             Err(e) if e.code.as_deref() == Some("file_exists") => Ok(()),
@@ -491,7 +504,9 @@ impl DocStore for CouchStore {
             if let Some(key) = from {
                 body["start_key"] = key;
             }
-            let mut v = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let mut v = self
+                .post(&format!("/{}/_all_docs", encode_id(&c.name)), &body)
+                .await?;
             let mut rows = match v["rows"].take() {
                 serde_json::Value::Array(rows) => rows,
                 _ => return Err(Error::msg("the server's answer has no rows")),
@@ -511,7 +526,9 @@ impl DocStore for CouchStore {
         if let Some(bookmark) = from {
             body["bookmark"] = bookmark;
         }
-        let mut v = self.post(&format!("/{}/_find", c.name), &body).await?;
+        let mut v = self
+            .post(&format!("/{}/_find", encode_id(&c.name)), &body)
+            .await?;
         let docs = match v["docs"].take() {
             serde_json::Value::Array(docs) => docs,
             _ => return Err(Error::msg("the server's answer has no documents")),
@@ -536,7 +553,9 @@ impl DocStore for CouchStore {
             if let Some(key) = &after {
                 body["start_key"] = key.clone();
             }
-            let mut v = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let mut v = self
+                .post(&format!("/{}/_all_docs", encode_id(&c.name)), &body)
+                .await?;
             let mut rows = match v["rows"].take() {
                 serde_json::Value::Array(rows) => rows,
                 _ => return Err(Error::msg("the server's answer has no rows")),
@@ -561,14 +580,15 @@ impl DocStore for CouchStore {
     ) -> Result<()> {
         // The dialog names the problem in the app's language first.
         let body = crate::indexes::couch_body(spec).map_err(|p| Error::msg(format!("{p:?}")))?;
-        self.post(&format!("/{}/_index", c.name), &body).await?;
+        self.post(&format!("/{}/_index", encode_id(&c.name)), &body)
+            .await?;
         Ok(())
     }
 
     async fn drop_index(&mut self, c: &ContainerRef, handle: &str) -> Result<()> {
         self.send(self.request(
             reqwest::Method::DELETE,
-            &format!("/{}/_index/{handle}", c.name),
+            &format!("/{}/_index/{handle}", encode_id(&c.name)),
         ))
         .await?;
         Ok(())
@@ -576,7 +596,8 @@ impl DocStore for CouchStore {
 
     async fn explain(&mut self, c: &ContainerRef, q: &Query) -> Result<serde_json::Value> {
         let body = mango_body(q, q.limit.max(1))?;
-        self.post(&format!("/{}/_explain", c.name), &body).await
+        self.post(&format!("/{}/_explain", encode_id(&c.name)), &body)
+            .await
     }
 }
 
@@ -654,6 +675,16 @@ fn mango_body(q: &Query, limit: i64) -> Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0212: a database's name is one part of the path, whatever it
+    /// holds.
+    #[test]
+    fn a_database_name_cannot_lead_elsewhere() {
+        assert_eq!(encode_id("a/../_users?x"), "a%2F..%2F_users%3Fx");
+        let code = include_str!("couch.rs");
+        let code = code.split("mod tests {").next().unwrap_or(code);
+        assert!(!code.contains(", c.name"), "a bare name in a path");
+    }
 
     #[test]
     fn a_config_never_prints_its_password() {

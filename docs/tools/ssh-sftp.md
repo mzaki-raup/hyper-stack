@@ -64,7 +64,8 @@ with backoff when follow-type consumers exist (logs, tunnels); shells show a
 - Host key verification against `known_hosts` (OpenSSH format, shared with
   the user's own file if they opt in); first-connect dialog shows fingerprint
   (SHA-256) and lets the user trust or abort; changed key → red dialog with
-  "forget and re-trust". `known_hosts` lives in `HyperStackData/` so trust decisions
+  "forget and re-trust". A key of another type than the one on file is a
+  changed key too, never a first connection (BUG-0212). `known_hosts` lives in `HyperStackData/` so trust decisions
   travel with the portable folder.
 - Agents: OpenSSH agent on Windows (`\\.\pipe\openssh-ssh-agent`), Pageant,
   `SSH_AUTH_SOCK` elsewhere. Agent forwarding is off by default, per host.
@@ -91,6 +92,17 @@ with backoff when follow-type consumers exist (logs, tunnels); shells show a
   still open, and closes a write dialog that was open. Listing, download, copy and the shell are
   not touched - the shell is the shell. The overwrite and delete
   confirmations above stay, on top of the lock.
+- **A connection marked Read-Only** refuses the same verbs in every
+  environment and offers no Allow Writes: the toolbar says Read-Only
+  (BUG-0204). It is about files only; what is typed in the shell still runs,
+  and the label's tooltip says so.
+- **A name from the host is never trusted as a path** (BUG-0203): Open in
+  Editor, Copy and Download as Zip save a file only when each part of its
+  name can be a file name here (`hs_core::storage::local_under`), else they
+  stop with that name.
+- **A size from the host is never trusted either** (BUG-0209): no memory is
+  reserved from it, and a download is written as it arrives, to a
+  `.part` file that takes the real name once it is whole.
 
 ## 6. Shell
 
@@ -395,3 +407,35 @@ them and the place, as one job (docs/04). A protected host refuses them.
 
 A file of the listing dragged onto an Editor tab opens there, as a
 double-click opens it, and a save goes back to the host (FEAT-0223).
+
+## Addendum (2026-12-30): one command on many hosts (FEAT-0249)
+
+**Run on Many Hosts** (the dashboard's Start Here, the palette,
+Ctrl+Alt+Shift+1) takes a command and a tick for each saved host. It
+fills the tab until Back to Hosts, and is there again as it was.
+
+- **A job for each host**, five at once; Stop ends those running and those
+  waiting. A job is named by the program and the host, never by the
+  arguments. The hosts are reached through the tunnel manager, as a
+  runbook step's are: one session a host, kept for the next command, and
+  no question on the way - a host whose key is not known yet is a failed
+  row that says so, until it has been opened once in a tab of its own.
+- **Every command is a write.** What a shell line does cannot be told from
+  its text. A read-only connection cannot be ticked. When a ticked host's
+  environment is protected, a question names the environments, the number
+  of hosts and the command first; and each host is asked about again at
+  the moment its command is sent, so one that became protected while it
+  waited is refused. One audit record a host, with the program only.
+- **Variables** (`{{name}}`) are filled in from each host's own
+  environment. A secret is refused: a command line is seen by every user
+  of the host.
+- **The table:** host, result (Waiting, Running, Exit *n*, No Answer,
+  Stopped), compared, time, and the first line of the answer. A click
+  shows the whole answer under the table, with Copy Output. One megabyte
+  a host is kept, and the first 20,000 characters are drawn.
+- **Compared:** two hosts agree when exit code and output (its trailing
+  space aside) are the same. When more hosts gave one answer than any
+  other, and at least two did, that answer is Like Most and the others
+  Differ; `hostname`, where no two agree, marks none, and neither does two
+  against two. A host with no answer is not compared.
+- **Not kept:** the command, the ticks and the answers go with the tab.

@@ -16,6 +16,7 @@ use hs_editor::merge::{self, MergeEvent, MergePane};
 use hs_git::{ChangedFile, FileDiff, FileStatus, Kind, Side, Status};
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
+use hs_ui::tip::TipExt;
 use parking_lot::Mutex;
 
 use crate::blame::BlameView;
@@ -79,10 +80,15 @@ enum Right {
 #[derive(Default)]
 pub struct RepoPane {
     root: Option<PathBuf>,
-    status: Option<Status>,
+    status: Option<Arc<Status>>,
     /// A merge, rebase or cherry-pick that git has paused on.
     op_state: Option<hs_git::OperationState>,
     op_state_slot: Slot<Option<hs_git::OperationState>>,
+    /// The search for a bad commit that is under way (FEAT-0255).
+    bisect: Option<hs_git::bisect::Bisect>,
+    bisect_slot: Slot<Result<Option<hs_git::bisect::Bisect>, String>>,
+    /// The dialog that shows the repository's own filter commands.
+    trust_open: bool,
     verbs: Verbs,
     /// The saved credential the network verbs hand to git, by id.
     credential: String,
@@ -116,7 +122,7 @@ pub struct RepoPane {
     /// the next one.
     output: Option<String>,
     right: Right,
-    diff: Option<FileDiff>,
+    diff: Option<Arc<FileDiff>>,
     /// (path, Some(side) for a work diff / None for a commit's, result).
     diff_slot: Slot<(String, Option<Side>, Result<FileDiff, String>)>,
     message: String,
@@ -184,6 +190,17 @@ impl RepoPane {
                 None
             }
         }
+    }
+
+    /// The server the credential is for: its own address, else that of
+    /// `origin` for a credential saved without one.
+    fn auth_address(&self, s: &Services) -> String {
+        s.git_credentials
+            .read()
+            .by_id(&self.credential)
+            .map(|c| c.base_url.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| self.remote_url.clone())
     }
 
     /// Whether a merge has decisions that are not in its file yet.
@@ -267,6 +284,11 @@ impl RepoPane {
                 self.tree.view = View::Files;
                 self.files.upload();
             }
+            "git.bisect" if self.bisect.is_none() => self.verbs.panel = Panel::Bisect,
+            "git.bisect_good" => self.bisect_mark(s, hs_git::bisect::Mark::Good),
+            "git.bisect_bad" => self.bisect_mark(s, hs_git::bisect::Mark::Bad),
+            "git.bisect_skip" => self.bisect_mark(s, hs_git::bisect::Mark::Skip),
+            "git.bisect_stop" => self.bisect_stop(s),
             "git.branch" => self.verbs.panel = Panel::Branch,
             "git.merge" => self.verbs.panel = Panel::Merge,
             "git.rebase" => self.verbs.panel = Panel::Rebase,
@@ -300,8 +322,9 @@ impl RepoPane {
     fn fetch(&mut self, cx: &mut ToolContext) {
         let s = cx.services;
         if let Some(auth) = self.auth(cx) {
+            let at = self.auth_address(s);
             self.run(s, s.t("git-fetch-button"), move |r| {
-                crate::auth::with_env(auth.as_ref(), |env| {
+                crate::auth::with_env_at(&at, auth.as_ref(), |env| {
                     hs_git::write::fetch_env(r, env).map_err(|e| e.to_string())
                 })?
             });
@@ -312,8 +335,9 @@ impl RepoPane {
         let s = cx.services;
         let rebase = s.settings.read().git.pull_rebase;
         if let Some(auth) = self.auth(cx) {
+            let at = self.auth_address(s);
             self.run(s, s.t("git-pull"), move |r| {
-                crate::auth::with_env(auth.as_ref(), |env| {
+                crate::auth::with_env_at(&at, auth.as_ref(), |env| {
                     hs_git::write::pull_env(r, rebase, env).map_err(|e| e.to_string())
                 })?
             });
@@ -333,8 +357,9 @@ impl RepoPane {
                 .t_args("git-confirm-protected-push", &[("branch", b)])
         });
         if let Some(auth) = self.auth(cx) {
+            let at = self.auth_address(s);
             let op = Op::new(s.t("git-push"), move |r| {
-                crate::auth::with_env(auth.as_ref(), |env| {
+                crate::auth::with_env_at(&at, auth.as_ref(), |env| {
                     hs_git::write::push_env(
                         r,
                         &hs_git::write::PushOptions {
@@ -368,11 +393,13 @@ impl RepoPane {
         let slot = self.status_slot.clone();
         let remote = self.remote_slot.clone();
         let op_state = self.op_state_slot.clone();
+        let bisect = self.bisect_slot.clone();
         let ai_context = self.assistant.open.then(|| self.ai_context_slot.clone());
         s.runtime.spawn_blocking(move || {
             let st = hs_git::status(&root).map_err(|e| e.to_string());
             *slot.lock() = Some(st);
             *op_state.lock() = Some(hs_git::operation_state(&root));
+            *bisect.lock() = Some(hs_git::bisect::state(&root).map_err(|e| e.to_string()));
             // What the assistant sees, only while its column is open: a
             // bounded picture, never the whole tree.
             if let Some(ctx) = ai_context {
@@ -461,8 +488,14 @@ impl RepoPane {
             return;
         }
         let slot = self.op_slot.clone();
+        // The quiet verbs only move files in and out of the index, and a
+        // fetch reads.
+        let audit = (notify && label != s.t("git-fetch-button")).then(|| s.audit_scope("git", ""));
         s.runtime.spawn_blocking(move || {
             let out = f(&root);
+            if let Some(audit) = audit {
+                audit.done(&label, &root.display().to_string(), "", &out);
+            }
             *slot.lock() = Some((label, out));
         });
     }
@@ -571,7 +604,7 @@ impl RepoPane {
                     {
                         self.right = Right::Nothing;
                     }
-                    self.status = Some(st);
+                    self.status = Some(Arc::new(st));
                     self.status_error = None;
                 }
                 Err(e) => self.status_error = Some(e),
@@ -583,6 +616,13 @@ impl RepoPane {
         }
         if let Some(st) = self.op_state_slot.lock().take() {
             self.op_state = st;
+        }
+        if let Some(b) = self.bisect_slot.lock().take() {
+            match b {
+                Ok(b) => self.bisect = b,
+                // What was known of it stays; the reason is in the log.
+                Err(e) => tracing::warn!("bisect state not read: {e}"),
+            }
         }
         if let Some(c) = self.ai_context_slot.lock().take() {
             self.ai_context = c;
@@ -596,7 +636,7 @@ impl RepoPane {
             };
             if wanted {
                 match d {
-                    Ok(d) => self.diff = Some(d),
+                    Ok(d) => self.diff = Some(Arc::new(d)),
                     Err(e) => cx.toast(ToastLevel::Error, e),
                 }
             }
@@ -794,13 +834,16 @@ impl RepoPane {
                 });
         }
         self.confirm_bar(ui, theme, cx);
+        self.trust_bar(ui, theme, cx);
         self.operation_bar(ui, theme, cx);
+        self.bisect_bar(ui, theme, cx);
         let facts_branches = self.tree.refs.branches.clone();
         let facts_remotes = self.tree.refs.remotes.clone();
         let current = self.status.as_ref().and_then(|st| st.branch.clone());
         let facts = Facts {
             branches: &facts_branches,
             remotes: &facts_remotes,
+            tags: &self.tree.refs.tags,
             current: current.as_deref(),
         };
         let busy = self.busy.is_some();
@@ -939,8 +982,11 @@ impl RepoPane {
     fn check_out_pull(&mut self, cx: &mut ToolContext, plan: Checkout) {
         let s = cx.services;
         if let Some(auth) = self.auth(cx) {
+            let at = self.auth_address(s);
             let op = Op::new(s.t("git-menu-checkout"), move |r| {
-                crate::auth::with_env(auth.as_ref(), |env| forge_lists::check_out(r, &plan, env))?
+                crate::auth::with_env_at(&at, auth.as_ref(), |env| {
+                    forge_lists::check_out(r, &plan, env)
+                })?
             });
             self.exec(s, op);
         }
@@ -950,6 +996,7 @@ impl RepoPane {
     /// branch, the remote - matches a protected pattern, as a push onto
     /// one asks (Settings -> Git -> Protected Patterns).
     fn create_on_forge(&mut self, s: &Services, create: Create) {
+        self.forge.logged(s.audit_scope("git", ""));
         let patterns = s.settings.read().git.protected_patterns.clone();
         match forge_view::guarded_target(&patterns, &self.remote_url, &create) {
             Some(target) => {
@@ -1044,6 +1091,32 @@ impl RepoPane {
         }
     }
 
+    /// The repository's own filter commands, off until they are trusted
+    /// (BUG-0221).
+    fn trust_bar(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let (Some(root), Some(st)) = (self.root.clone(), self.status.clone()) else {
+            return;
+        };
+        if st.untrusted.is_empty() {
+            return;
+        }
+        let s = cx.services;
+        let commands: Vec<(String, String)> = st
+            .untrusted
+            .iter()
+            .map(|c| (c.key.clone(), c.command.clone()))
+            .collect();
+        let labels = hs_ui::repo_trust::Labels::fluent(|k| s.t(k));
+        if hs_ui::repo_trust::bar(ui, theme, &labels, &commands, &mut self.trust_open) {
+            if let Err(e) = hs_git::trust::keep(s, &root, &st.untrusted) {
+                cx.toast(hs_core::tool::ToastLevel::Error, e.to_string());
+            }
+            // A refusal from before the answer is no longer true.
+            self.output = None;
+            self.refresh_all(s);
+        }
+    }
+
     /// A merge, rebase or cherry-pick git has paused on: Continue, Skip
     /// (cherry-pick) and Abort.
     fn operation_bar(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
@@ -1129,6 +1202,132 @@ impl RepoPane {
         if let Some(op) = op {
             self.exec(s, op);
         }
+    }
+
+    /// The search under way: the commit to try, or the one that was found.
+    fn bisect_bar(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        use hs_git::bisect::{Mark, Step, tries};
+        let Some(b) = &self.bisect else {
+            return;
+        };
+        let s = cx.services;
+        let busy = self.busy.is_some();
+        let named = |c: &hs_git::Commit| format!("{} {}", c.short, c.subject);
+        let by = |c: &hs_git::Commit| format!("{}, {}", c.author, history::local_date(c.time));
+        let (title, facts, lines) = match &b.step {
+            Step::Try { commit, left } => (
+                s.i18n
+                    .t_args("git-bisect-try", &[("commit", &named(commit))]),
+                s.i18n.t_args(
+                    "git-bisect-left",
+                    &[
+                        ("count", &left.to_string()),
+                        ("tries", &tries(*left).to_string()),
+                    ],
+                ),
+                Vec::new(),
+            ),
+            Step::Found(c) => (
+                s.i18n.t_args("git-bisect-found", &[("commit", &named(c))]),
+                by(c),
+                Vec::new(),
+            ),
+            Step::OneOf(list) => (
+                s.t("git-bisect-one-of"),
+                String::new(),
+                list.iter()
+                    .map(|c| format!("{}  ({})", named(c), by(c)))
+                    .collect(),
+            ),
+            Step::Waiting => (s.t("git-bisect-waiting"), String::new(), Vec::new()),
+        };
+        let trying = !b.is_over();
+        let found = match &b.step {
+            Step::Found(c) => Some(c.id.clone()),
+            _ => None,
+        };
+        let colour = if trying { theme.accent } else { theme.success };
+        let (mut mark, mut stop, mut copy) = (None, false, false);
+        egui::Frame::new()
+            .fill(colour.linear_multiply(0.12))
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let title = egui::RichText::new(format!("{} {title}", ph::MAGNIFYING_GLASS));
+                ui.add(egui::Label::new(title.strong()).truncate());
+                for line in lines {
+                    ui.add(egui::Label::new(line).truncate());
+                }
+                if !facts.is_empty() {
+                    ui.label(egui::RichText::new(facts).color(theme.text_muted));
+                }
+                ui.add_space(hs_ui::form::PANE_GAP);
+                hs_ui::form::centred_row_wrapped(ui, |ui| {
+                    let button = |ui: &mut egui::Ui, on: bool, glyph: &str, key: &str| {
+                        let label = s.t(key);
+                        let r = ui.add_enabled(on && !busy, |ui: &mut egui::Ui| {
+                            hs_ui::form::button(ui, theme, glyph, &label)
+                        });
+                        r.tip(s.t(&format!("{key}-tip"))).clicked()
+                    };
+                    if trying {
+                        for (m, glyph, key) in [
+                            (Mark::Good, ph::CHECK, "git-bisect-good"),
+                            (Mark::Bad, ph::BUG, "git-bisect-bad"),
+                            (Mark::Skip, ph::SKIP_FORWARD, "git-bisect-skip"),
+                        ] {
+                            if button(ui, true, glyph, key) {
+                                mark = Some(m);
+                            }
+                        }
+                    }
+                    copy = found.is_some() && button(ui, true, ph::COPY, "git-bisect-copy");
+                    stop = button(ui, true, ph::STOP, "git-bisect-stop");
+                });
+            });
+        if copy && let Some(id) = found {
+            ui.ctx().copy_text(id);
+        }
+        if let Some(m) = mark {
+            self.bisect_mark(s, m);
+        }
+        if stop {
+            self.bisect_stop(s);
+        }
+    }
+
+    fn bisect_mark(&mut self, s: &Services, mark: hs_git::bisect::Mark) {
+        use hs_git::bisect::Mark;
+        if self.bisect.as_ref().is_none_or(|b| b.is_over()) {
+            return;
+        }
+        let key = match mark {
+            Mark::Good => "git-bisect-good",
+            Mark::Bad => "git-bisect-bad",
+            Mark::Skip => "git-bisect-skip",
+        };
+        // Quiet: the bar shows the next commit.
+        self.run_quiet(s, s.t(key), move |r| {
+            hs_git::bisect::mark(r, mark)
+                .map(|()| String::new())
+                .map_err(|e| e.to_string())
+        });
+    }
+
+    /// Back to where it began. What was marked is gone with it, so it asks
+    /// first while the search is not over.
+    fn bisect_stop(&mut self, s: &Services) {
+        let Some(b) = &self.bisect else {
+            return;
+        };
+        let question =
+            (!b.is_over()).then(|| s.i18n.t_args("git-bisect-stop-ask", &[("from", &b.from)]));
+        let op = Op::new(s.t("git-bisect-stop"), |r| {
+            hs_git::bisect::stop(r)
+                .map(|()| String::new())
+                .map_err(|e| e.to_string())
+        });
+        self.guarded(s, question, op);
     }
 
     /// What a row of the tree asked for.
@@ -1317,6 +1516,7 @@ impl RepoPane {
             }
             Some(history::Pick::BranchAt(id)) => self.verbs.branch_at(&id),
             Some(history::Pick::TagAt(id)) => self.verbs.tag_at(&id),
+            Some(history::Pick::BisectFrom(id)) => self.verbs.bisect_from(&id),
             None => {}
         }
     }
@@ -1542,18 +1742,12 @@ impl RepoPane {
         };
         let filter = self.filter.to_lowercase();
         let shown = |f: &FileStatus| filter.is_empty() || f.path.to_lowercase().contains(&filter);
-        let unstaged: Vec<FileStatus> = st
+        let unstaged: Vec<&FileStatus> = st
             .files
             .iter()
             .filter(|f| (f.unstaged() || f.kind != Kind::Changed) && shown(f))
-            .cloned()
             .collect();
-        let staged: Vec<FileStatus> = st
-            .files
-            .iter()
-            .filter(|f| f.staged() && shown(f))
-            .cloned()
-            .collect();
+        let staged: Vec<&FileStatus> = st.files.iter().filter(|f| f.staged() && shown(f)).collect();
         let busy = self.busy.is_some();
 
         // The commit box takes the bottom; the lists share what is left.
@@ -1613,7 +1807,8 @@ impl RepoPane {
                         ui.label(egui::RichText::new(s.t("git-clean")).color(theme.text_muted));
                     });
                 }
-                for f in &unstaged {
+                hs_ui::table::visible_rows(ui, FILE_ROW, unstaged.len(), |ui, i| {
+                    let f = unstaged[i];
                     let side = if f.kind == Kind::Untracked {
                         Side::Untracked
                     } else {
@@ -1632,7 +1827,7 @@ impl RepoPane {
                         RowAction::History => file_history = Some(f.path.clone()),
                         RowAction::Unstage | RowAction::None => {}
                     }
-                }
+                });
                 ui.add_space(8.0);
                 // Staged
                 list_header(ui, theme, &s.t("git-staged"), staged.len(), |ui| {
@@ -1655,7 +1850,8 @@ impl RepoPane {
                         );
                     });
                 }
-                for f in &staged {
+                hs_ui::table::visible_rows(ui, FILE_ROW, staged.len(), |ui, i| {
+                    let f = staged[i];
                     let is_sel = selected.as_ref() == Some(&(f.path.clone(), Side::Staged));
                     let act = file_row(ui, theme, f, is_sel, busy, RowVerbs::Staged, &tips);
                     match act {
@@ -1665,7 +1861,7 @@ impl RepoPane {
                         RowAction::History => file_history = Some(f.path.clone()),
                         _ => {}
                     }
-                }
+                });
             });
         ui.separator();
         self.commit_box(ui, theme, cx, &st, staged.len());
@@ -1956,6 +2152,9 @@ struct RowTips {
     material: bool,
 }
 
+/// How tall a file of the two lists is.
+const FILE_ROW: f32 = 26.0;
+
 /// One file in a list: its status letter, its path, and the verbs for
 /// its side in a fixed column (owner's rule on aligned row actions).
 /// Right-click offers Blame and File History.
@@ -1969,9 +2168,8 @@ fn file_row(
     tips: &RowTips,
 ) -> RowAction {
     let mut action = RowAction::None;
-    let height = 26.0;
     let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height),
+        egui::vec2(ui.available_width(), FILE_ROW),
         egui::Sense::click(),
     );
     let fill = if selected {

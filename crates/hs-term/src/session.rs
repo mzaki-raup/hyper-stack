@@ -9,10 +9,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::test::TermSize;
-use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::term::{Config, Osc52, Term};
 use alacritty_terminal::vte::ansi::Processor;
 use parking_lot::Mutex;
 
+use crate::commands::{Commands, Ended, Scanner};
 use crate::pty::Pty;
 use crate::shells::ShellProfile;
 use crate::transport::Transport;
@@ -33,14 +34,23 @@ pub struct Listener {
     events: Arc<Mutex<Vec<TermEvent>>>,
     pty_writes: Arc<Mutex<Vec<Vec<u8>>>>,
     waker: Arc<dyn Fn() + Send + Sync>,
+    on_bell: Arc<Mutex<Option<BellHook>>>,
 }
+
+/// See [`Session::on_bell`].
+pub type BellHook = Box<dyn Fn() + Send + Sync>;
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
             Event::Title(t) => self.events.lock().push(TermEvent::Title(t)),
             Event::ResetTitle => self.events.lock().push(TermEvent::Title(String::new())),
-            Event::Bell => self.events.lock().push(TermEvent::Bell),
+            Event::Bell => {
+                self.events.lock().push(TermEvent::Bell);
+                if let Some(ring) = &*self.on_bell.lock() {
+                    ring();
+                }
+            }
             Event::Exit => self.events.lock().push(TermEvent::Exit),
             Event::ClipboardStore(_, text) => {
                 self.events.lock().push(TermEvent::ClipboardStore(text))
@@ -59,6 +69,9 @@ impl EventListener for Listener {
         (self.waker)();
     }
 }
+
+/// See [`Session::on_command`].
+pub type CommandHook = Box<dyn Fn(&Ended) + Send + Sync>;
 
 pub type SharedTerm = Arc<FairMutex<Term<Listener>>>;
 
@@ -79,6 +92,9 @@ impl SessionWriter {
 
 pub struct Session {
     pub term: SharedTerm,
+    /// The commands the shell told of. Lock `term` first, then this.
+    pub commands: Arc<Mutex<Commands>>,
+    on_command: Arc<Mutex<Option<CommandHook>>>,
     listener: Listener,
     pty: Arc<Mutex<Box<dyn Transport>>>,
     exited: Arc<AtomicBool>,
@@ -127,16 +143,16 @@ impl Session {
             events: Arc::new(Mutex::new(Vec::new())),
             pty_writes: Arc::new(Mutex::new(Vec::new())),
             waker,
+            on_bell: Arc::default(),
         };
-        let config = Config {
-            scrolling_history: scrollback,
-            ..Config::default()
-        };
-        let term = Term::new(
+        let config = grid_config(scrollback);
+        let mut term = Term::new(
             config,
             &TermSize::new(cols as usize, rows as usize),
             listener.clone(),
         );
+        let commands = Arc::new(Mutex::new(Commands::new(&mut term, scrollback)));
+        let on_command: Arc<Mutex<Option<CommandHook>>> = Arc::default();
         let term = Arc::new(FairMutex::new(term));
         let pty = Arc::new(Mutex::new(pty));
         let exited = Arc::new(AtomicBool::new(false));
@@ -146,6 +162,8 @@ impl Session {
         // (DSR etc.) are flushed right after each chunk.
         {
             let term = term.clone();
+            let commands = commands.clone();
+            let on_command = on_command.clone();
             let listener = listener.clone();
             let pty = pty.clone();
             let exited = exited.clone();
@@ -155,6 +173,8 @@ impl Session {
                 .spawn(move || {
                     let mut processor: Processor<alacritty_terminal::vte::ansi::StdSyncHandler> =
                         Processor::new();
+                    let mut scanner = Scanner::default();
+                    let mut ended = Vec::new();
                     let mut buf = [0u8; 8192];
                     loop {
                         match reader.read(&mut buf) {
@@ -162,7 +182,18 @@ impl Session {
                             Ok(n) => {
                                 {
                                     let mut t = term.lock();
-                                    processor.advance(&mut *t, &buf[..n]);
+                                    commands.lock().feed(
+                                        &mut *t,
+                                        &mut processor,
+                                        &mut scanner,
+                                        &buf[..n],
+                                        &mut ended,
+                                    );
+                                }
+                                for e in ended.drain(..) {
+                                    if let Some(tell) = &*on_command.lock() {
+                                        tell(&e);
+                                    }
                                 }
                                 let replies: Vec<Vec<u8>> =
                                     std::mem::take(&mut *listener.pty_writes.lock());
@@ -217,6 +248,8 @@ impl Session {
         let title = profile.name.clone();
         Ok(Self {
             term,
+            commands,
+            on_command,
             listener,
             pty,
             exited,
@@ -255,7 +288,9 @@ impl Session {
         // unrelated text (visible since the highlight itself became
         // readable). Every terminal drops the selection on resize.
         term.selection = None;
-        term.resize(TermSize::new(cols as usize, rows as usize));
+        self.commands
+            .lock()
+            .resize(&mut *term, TermSize::new(cols as usize, rows as usize));
         drop(term);
         self.pty.lock().resize(cols, rows);
     }
@@ -323,6 +358,23 @@ impl Session {
         self.pty.lock().kill();
     }
 
+    /// Call `ring` for each bell, from the thread that reads the shell, so a
+    /// bell is heard while the tab is behind another or the window is not
+    /// drawn at all.
+    pub fn on_bell(&self, ring: BellHook) {
+        *self.listener.on_bell.lock() = Some(ring);
+    }
+
+    pub fn has_bell_hook(&self) -> bool {
+        self.listener.on_bell.lock().is_some()
+    }
+
+    /// Call `tell` when a command has ended, from the thread that reads the
+    /// shell, as [`Self::on_bell`] does.
+    pub fn on_command(&self, tell: CommandHook) {
+        *self.on_command.lock() = Some(tell);
+    }
+
     /// Events since the last call; titles are applied to `self.title`.
     pub fn drain_events(&mut self) -> Vec<TermEvent> {
         let events = std::mem::take(&mut *self.listener.events.lock());
@@ -359,9 +411,40 @@ impl Drop for Session {
     }
 }
 
+/// How the grid treats what a program sends. OSC 52, by which any program
+/// on a remote host could write the clipboard, is off (terminal.md §1,
+/// BUG-0208).
+fn grid_config(scrollback: usize) -> Config {
+    Config {
+        scrolling_history: scrollback,
+        osc52: Osc52::Disabled,
+        ..Config::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_cannot_write_the_clipboard() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let listener = Listener {
+            events: events.clone(),
+            pty_writes: Arc::new(Mutex::new(Vec::new())),
+            waker: Arc::new(|| {}),
+            on_bell: Arc::default(),
+        };
+        let mut term = Term::new(grid_config(10), &TermSize::new(20, 5), listener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b]52;c;aGVsbG8=\x07");
+        assert!(
+            !events
+                .lock()
+                .iter()
+                .any(|e| matches!(e, TermEvent::ClipboardStore(_)))
+        );
+    }
     use std::time::{Duration, Instant};
 
     #[test]

@@ -311,7 +311,30 @@ pub fn invocation(
     files: &[String],
     verb: ComposeVerb,
 ) -> Invocation {
+    with(engine, &[], project, files, verb)
+}
+
+/// `config` with every profile on: the whole file, for a diagram of it
+/// (FEAT-0259). Without it a service behind a profile is left out.
+pub fn whole_config(engine: &Engine, project: &str, files: &[String]) -> Invocation {
+    with(
+        engine,
+        &["--profile", "*"],
+        project,
+        files,
+        ComposeVerb::Config,
+    )
+}
+
+fn with(
+    engine: &Engine,
+    options: &[&str],
+    project: &str,
+    files: &[String],
+    verb: ComposeVerb,
+) -> Invocation {
     let mut args: Vec<String> = vec!["compose".into()];
+    args.extend(options.iter().map(|o| o.to_string()));
     for f in files {
         args.push("-f".into());
         args.push(f.clone());
@@ -493,7 +516,7 @@ mod tests {
         );
         assert_eq!(
             line,
-            "wsl.exe -d Ubuntu-24.04 -- docker compose -f /srv/shop/compose.yaml -p shop up -d"
+            "wsl.exe -d Ubuntu-24.04 --exec docker compose -f /srv/shop/compose.yaml -p shop up -d"
         );
     }
 
@@ -522,6 +545,15 @@ mod tests {
             line.contains("-f base.yaml -f prod.yaml"),
             "both files, in order: {line}"
         );
+    }
+
+    /// A service behind a profile is a part of the file (FEAT-0259).
+    #[test]
+    fn the_whole_config_has_every_profile_on() {
+        let engine = Engine::new("docker", ContainerFields::default());
+        let line = whole_config(&engine, "shop", &["/srv/a.yaml".into()]).to_line();
+        let at = |w: &str| line.find(w).unwrap_or_else(|| panic!("{w} in {line}"));
+        assert!(at("--profile") < at("-f") && at("/srv/a.yaml") < at("config"));
     }
 
     /// Which verbs need the file is not a detail: running `up` without

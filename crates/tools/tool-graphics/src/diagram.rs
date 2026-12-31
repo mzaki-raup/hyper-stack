@@ -44,6 +44,7 @@ enum ImportKind {
     Archify,
     DrawIo,
     Mermaid,
+    Compose,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -266,6 +267,12 @@ fn import_file(path: &Path, kind: ImportKind) -> Result<Imported, String> {
         ImportKind::Archify => hs_diagram::import::archify_json(&text),
         ImportKind::DrawIo => hs_diagram::import::drawio_xml(&text),
         ImportKind::Mermaid => hs_diagram::import::mermaid_sequence(&text),
+        ImportKind::Compose => {
+            // `compose.yaml` says nothing; the folder it is in does.
+            let folder = path.parent().and_then(|p| p.file_name());
+            let name = folder.map_or_else(|| "Compose".into(), |f| f.to_string_lossy());
+            hs_diagram::stack::compose(&text, &name).map(|d| d.doc)
+        }
     }
     .map(|doc| Imported::Doc(Box::new(doc)))
 }
@@ -871,6 +878,17 @@ impl DiagramState {
                     .clicked()
                 {
                     self.import(cx, ImportKind::Mermaid);
+                    ui.close();
+                }
+                if ui
+                    .button(format!(
+                        "{} {}",
+                        hs_ui::icons::ph::STACK,
+                        s.t("gfx-import-compose")
+                    ))
+                    .clicked()
+                {
+                    self.import(cx, ImportKind::Compose);
                     ui.close();
                 }
             },
@@ -2069,16 +2087,16 @@ impl DiagramState {
                                             .desired_width(86.0),
                                     )
                                     .changed();
-                                let from = ui.add(
+                                let from = ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut fragment.from)
                                         .range(0..=last)
                                         .prefix(s.t("gfx-frag-from")),
-                                );
-                                let to = ui.add(
+                                ));
+                                let to = ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut fragment.to)
                                         .range(0..=last)
                                         .prefix(s.t("gfx-frag-to")),
-                                );
+                                ));
                                 if from.changed() || to.changed() {
                                     fragment.to = fragment.to.max(fragment.from);
                                     fragment_changed = true;
@@ -3133,13 +3151,14 @@ impl DiagramState {
 
     fn import(&mut self, cx: &mut ToolContext, kind: ImportKind) {
         let (title, filter) = match kind {
-            ImportKind::Archify => (cx.services.t("gfx-filter-archify"), "json"),
-            ImportKind::DrawIo => (cx.services.t("gfx-filter-drawio"), "drawio"),
-            ImportKind::Mermaid => (cx.services.t("gfx-filter-mermaid"), "mmd"),
+            ImportKind::Archify => (cx.services.t("gfx-filter-archify"), &["json"][..]),
+            ImportKind::DrawIo => (cx.services.t("gfx-filter-drawio"), &["drawio"][..]),
+            ImportKind::Mermaid => (cx.services.t("gfx-filter-mermaid"), &["mmd"][..]),
+            ImportKind::Compose => (cx.services.t("gfx-filter-compose"), &["yaml", "yml"][..]),
         };
         self.file_ask.ask(DiagramAsk::Import(kind), || {
             hs_core::file_dialog::Dialog::new()
-                .add_filter(&title, &[filter])
+                .add_filter(&title, filter)
                 .pick_file()
         });
     }

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
+use crate::compare::{self, Compared};
 use crate::driver::{self, Caps, Job, Listing, QueueItem, Run, RunForm, ServerInfo};
 use crate::profile::ConnectConfig;
 
@@ -26,6 +27,8 @@ pub enum Cmd {
     Cancel(Job, Run),
     /// Read the run's log on from where the last read stopped.
     Log(Job, Run),
+    /// Compare a run that did not pass with the last good one (FEAT-0252).
+    Compare(Job, Run),
     Queue,
 }
 
@@ -62,6 +65,8 @@ pub struct Shared {
     pub runs: Option<For<Vec<Run>>>,
     pub form: Option<For<RunForm>>,
     pub log: Option<LogBuf>,
+    /// The run compared last, and what came of it.
+    pub compare: Option<(String, For<Option<Arc<Compared>>>)>,
     pub queue: Option<Result<Vec<QueueItem>, String>>,
     /// What is running now, as a Fluent key, for the spinner.
     pub busy: Option<&'static str>,
@@ -92,6 +97,7 @@ pub fn spawn(
     config: ConnectConfig,
     shared: Arc<Mutex<Shared>>,
     log_max: usize,
+    audit: hs_core::audit::Scope,
 ) -> mpsc::Sender<Cmd> {
     let (tx, mut rx) = mpsc::channel::<Cmd>(16);
     let waker = runtime.waker();
@@ -119,7 +125,7 @@ pub fn spawn(
         {
             shared.lock().busy = Some(busy_key(&cmd));
             waker.request_repaint();
-            serve(cmd, d.as_mut(), &shared, &config, log_max).await;
+            serve(cmd, d.as_mut(), &shared, &config, log_max, &audit).await;
             shared.lock().busy = None;
             waker.request_repaint();
         }
@@ -135,8 +141,22 @@ fn busy_key(cmd: &Cmd) -> &'static str {
         Cmd::Trigger(..) => "automation-busy-trigger",
         Cmd::Cancel(..) => "automation-busy-cancel",
         Cmd::Log(..) => "automation-busy-log",
+        Cmd::Compare(..) => "automation-busy-compare",
         Cmd::Queue => "automation-busy-queue",
     }
+}
+
+/// Run a job and record it: its parameters by name, as a value may be a
+/// secret.
+async fn trigger(
+    d: &mut dyn driver::Driver,
+    job: &Job,
+    values: &[(String, String)],
+    audit: &hs_core::audit::Scope,
+) -> driver::Result<String> {
+    let r = d.trigger(job, values).await;
+    let names: Vec<&str> = values.iter().map(|(k, _)| k.as_str()).collect();
+    audit.through("run", &job.name, &names.join(", "), r)
 }
 
 async fn serve(
@@ -145,6 +165,7 @@ async fn serve(
     shared: &Arc<Mutex<Shared>>,
     cfg: &ConnectConfig,
     log_max: usize,
+    audit: &hs_core::audit::Scope,
 ) {
     let toast = |ok: bool, text: String| shared.lock().toasts.push((ok, text));
     match cmd {
@@ -173,7 +194,7 @@ async fn serve(
                 result: r,
             });
         }
-        Cmd::Trigger(job, values) => match d.trigger(&job, &values).await {
+        Cmd::Trigger(job, values) => match trigger(d, &job, &values, audit).await {
             Ok(said) => {
                 // Never the values: a parameter may be a secret.
                 tracing::info!("automation: ran {} on {}", job.name, cfg.kind);
@@ -187,7 +208,12 @@ async fn serve(
             }
             Err(e) => toast(false, e),
         },
-        Cmd::Cancel(job, run) => match d.cancel(&job, &run).await {
+        Cmd::Cancel(job, run) => match audit.through(
+            "cancel",
+            &job.name,
+            &run.number.to_string(),
+            d.cancel(&job, &run).await,
+        ) {
             Ok(said) => {
                 tracing::info!(
                     "automation: cancelled {} {} on {}",
@@ -234,6 +260,17 @@ async fn serve(
                     buf.error = Some(e);
                 }
             }
+        }
+        Cmd::Compare(job, run) => {
+            let r = compare::read(d, &job, &run, log_max, audit.redactor()).await;
+            let result = r.map(|c| c.map(Arc::new));
+            shared.lock().compare = Some((
+                run.id,
+                For {
+                    job: job.id,
+                    result,
+                },
+            ));
         }
         Cmd::Queue => {
             let r = d.queue().await;

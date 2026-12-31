@@ -264,7 +264,7 @@ pub fn parse_data(text: &str) -> Result<Vec<DataRow>, String> {
     Ok(rows)
 }
 
-fn writes(method: &str) -> bool {
+pub(crate) fn writes(method: &str) -> bool {
     !matches!(
         method.to_ascii_uppercase().as_str(),
         "GET" | "HEAD" | "OPTIONS"

@@ -79,10 +79,13 @@ Notes per kind:
 
 - **RabbitMQ** is read and driven through its **management HTTP API**, not
   AMQP (ADR-027). *Peek* is the API's `get` with
-  `ackmode = reject_requeue_true`: the message goes back on the queue. That is
+  `ackmode = ack_requeue_true`: the message goes back on the queue. That is
   the same call the RabbitMQ web UI's *Get Messages* makes, and it has the same
   side effect, which the Messages pane states: a peeked message comes back with
-  `redelivered = true`.
+  `redelivered = true`. Before RabbitMQ 4.3 a quorum queue counts every read
+  towards its delivery limit (20 by default from 4.0, none on 3.x unless set)
+  and then drops the message, so a quorum queue with a limit is not read there:
+  Peek and Send Back say why (BUG-0228).
 - **Kafka** lists topics, partitions and offsets and fetches and produces
   records through `rskafka`. Consumer groups and their committed offsets come
   from the group coordinator through `kafka-protocol` messages on a small client
@@ -285,3 +288,61 @@ an empty list - the broker unreachable, or the kind lists nothing - each is
 a plain text field, so publishing still works; a failed read is asked
 again after a refresh. The Kafka consumer-lag table is a `DataTable`
 (CR-0061).
+
+## Addendum (2026-12-29): what Compare Environments reads (FEAT-0233)
+
+`compare::Destinations` lists a broker's destinations with
+`Destination::settings`: how each is set up, never how full it is.
+
+| Kind | Settings |
+|---|---|
+| RabbitMQ | queue type, durable, auto-delete, arguments; the vhost is part of the name |
+| Kafka | partitions |
+| NATS | subjects, retention, storage, replicas, the limits on messages, bytes and age |
+| Redis Streams, MQTT | none: only which there are |
+
+A list that stopped at its limit, and MQTT's, which is what was seen in a few
+seconds, are not the whole: what is missing there is Not Known.
+
+## Addendum (2026-12-30): dead letters sent back (FEAT-0245)
+
+**Send Back…** in the Messages pane of a RabbitMQ queue moves its messages to
+the queues they were dead-lettered from.
+
+- **Where from:** RabbitMQ writes an `x-death` header, the latest death first.
+  Its queue is where the message goes, through the default exchange, so other
+  queues bound to the old exchange do not get it a second time. For messages
+  without that header, or to send them somewhere else, one queue can be
+  chosen for all.
+- **The other brokers do not have it.** Kafka's dead-letter topics are a
+  convention of the client, and a single record cannot be taken out; NATS
+  names a dead message only in an advisory; Redis Streams and MQTT have none.
+- **The dialog** reads the first messages (a peek, with the same side effect)
+  and lists how many came from which queue and why. The user sets how many to
+  send, 1,000 at most in one go, and types the queue's name.
+- **No message is lost.** For each one: read the head and leave it there, send
+  the copy, and only when the broker says it was routed take the head off. A
+  refused or unrouted copy stops the run with the message where it was. A
+  broken connection can leave a message in both queues, and the result says
+  so; it cannot leave it in neither.
+- **A quorum queue** puts a message that was read at its end, but keeps its
+  order when all of it is read at once. So it is read whole, twice to see
+  that the order holds, and then each copy is sent and the head taken as
+  above. The whole of it is held in memory: 1,000 messages and 64 MB at most
+  (BUG-0229).
+- **What it will not start on:** a queue with a consumer, a quorum queue over
+  those bounds or one a read uses up, and any other queue that gives another
+  message when it is read twice, because the head taken would not be the head
+  that was sent. If another reader takes the head in between all the
+  same, the message in hand is sent on its own way, or put back, and the run
+  stops and says so.
+- **What is sent:** the payload byte for byte and the properties and headers
+  with their types. The broker's own headers about the death (`x-death`,
+  `x-first-death-*`, `x-last-death-*`, `x-delivery-count`,
+  `x-acquired-count`) are left out, so
+  the message starts anew, and so are `CC` and `BCC`, which would send it to
+  more queues. A message over 16 MB stops the run.
+- **Guards:** a write like Publish: refused on a protected environment in the
+  tab and in the driver, and one line in the audit log for each run. It can
+  be stopped between two messages.
+- `queue.send_back` is Ctrl+Alt+Shift+F4.

@@ -38,6 +38,12 @@ pub enum Engine {
 }
 
 impl Engine {
+    /// Whether `"…"` is a name to this engine. To MySQL it is a string,
+    /// and SQLite takes it for one where no such name exists.
+    pub fn quotes_names(self) -> bool {
+        !matches!(self, Engine::Mysql | Engine::Sqlite)
+    }
+
     pub const ALL: [Engine; 8] = [
         Engine::Postgres,
         Engine::Mysql,

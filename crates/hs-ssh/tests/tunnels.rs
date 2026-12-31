@@ -173,3 +173,61 @@ fn local_forward_carries_bytes_and_is_shared() {
         server.stop();
     });
 }
+
+/// A command says how it ended, a killed one is no success, and one that
+/// nobody waits for any more is stopped on the host (FEAT-0234).
+#[test]
+fn a_command_ends_with_whoever_waits_for_it() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = AppRuntime::new(Arc::new(NoopWaker)).unwrap();
+    runtime.handle().block_on(async {
+        let server = TestServer::start(None).await;
+        let vault = Arc::new(VaultStore::new(
+            &dir.path().join("vault.hsv"),
+            KdfParams::FAST,
+        ));
+        vault
+            .initialize(&secrecy::SecretString::from("master"))
+            .unwrap();
+        let r = vault
+            .create("ssh", &secrecy::SecretString::from(testserver::PASSWORD))
+            .unwrap();
+        let profile = ssh_profile(server.port, &r.to_string_ref());
+        let id = profile.id.clone();
+        let mut conns = Connections::load(&dir.path().join("connections"));
+        conns.upsert(profile).unwrap();
+        let known_hosts = dir.path().join("known_hosts");
+        let key = testserver::host_key().public_key().to_openssh().unwrap();
+        let mut parts = key.split_whitespace();
+        let (alg, data) = (parts.next().unwrap(), parts.next().unwrap());
+        KnownHosts::load(&known_hosts).trust("127.0.0.1", server.port, alg, data);
+        let tunnels = TunnelManager::new(
+            runtime.clone(),
+            Arc::new(RwLock::new(conns)),
+            vault,
+            known_hosts,
+        );
+
+        let run = async |line: &str| tunnels.exec(&id, line, None).await.unwrap().unwrap();
+        let ok = run("uptime").await;
+        assert_eq!((ok.stdout.as_str(), ok.status), ("ran uptime\n", 0));
+        assert_eq!(run("false").await.status, 1);
+        assert_eq!(run("killed").await.status, 255);
+
+        let settle = async |n: usize| {
+            for _ in 0..500 {
+                if server.sleeping.load(Ordering::SeqCst) == n {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("not {n} commands asleep");
+        };
+        let waiting = tunnels.exec(&id, "sleep", None);
+        settle(1).await;
+        drop(waiting);
+        settle(0).await;
+        server.stop();
+    });
+}

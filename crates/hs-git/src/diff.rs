@@ -109,6 +109,20 @@ fn hunk_starts(header: &str) -> (u32, u32) {
     (old, new)
 }
 
+/// What changed from `old` to `new`, without git, in the shape its diffs
+/// have. Gives up on finding the smallest answer after a short time.
+pub fn between(path: &str, old: &str, new: &str) -> FileDiff {
+    let diff = similar::TextDiff::configure()
+        .timeout(std::time::Duration::from_secs(2))
+        .diff_lines(old, new);
+    let text = diff.unified_diff().context_radius(3).to_string();
+    let mut out = parse(&format!("diff --git a/f b/f\n{text}"))
+        .pop()
+        .unwrap_or_default();
+    out.path = path.to_string();
+    out
+}
+
 /// Parse the output of `git diff` / `git show` (one or more files).
 pub fn parse(text: &str) -> Vec<FileDiff> {
     let mut files: Vec<FileDiff> = Vec::new();

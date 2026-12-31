@@ -665,7 +665,10 @@ fn a_grpc_request_is_picked_filled_called_and_kept_off_the_disk() {
         kept.contains(r#""service": "shop.v1.Orders""#),
         "saved with its method"
     );
-    assert!(!kept.contains("4200"), "the answer is not");
+    // Words, not the total's digits: a saved time can hold those by chance.
+    for word in ["totalCents", "SHIPPED"] {
+        assert!(!kept.contains(word), "the answer is not: {word}");
+    }
     drop(h);
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -1134,4 +1137,91 @@ fn a_response_is_kept_as_an_example_without_its_token() {
         }
     }
     assert!(kept, "the example is in the collection's file");
+}
+
+/// The Compare tab: a response beside the one before it, and beside a
+/// saved example, whose masked secret is no difference (FEAT-0238).
+#[test]
+fn a_response_is_compared_with_the_last_and_with_an_example() {
+    use egui_kittest::kittest::Queryable;
+    use hs_core::tool::Tool;
+    use std::io::{BufRead, BufReader, Write};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    const KNOWN: &str = "made-up-vault-value";
+    s.audit.redactor().add(KNOWN);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/n", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for (n, stream) in listener.incoming().enumerate() {
+            let Ok(mut stream) = stream else { break };
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+            let body = format!(r#"{{"note":"{KNOWN} {n}","password":"typed-{n}","same":1}}"#);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Run: run-{n}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all((head + &body).as_bytes());
+        }
+    });
+    let mut h = open_tab(s, &url);
+    let run = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, id: &str| {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command(id, &mut cx));
+    };
+    let until = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, wanted: &str| {
+        for _ in 0..1500 {
+            h.step();
+            if painted_texts(h).iter().any(|t| t.contains(wanted)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("{wanted} never came: {:?}", painted_texts(h));
+    };
+    send_and_wait(&mut h);
+    run(&mut h, "api.compare_response");
+    until(&mut h, &s.t("api-compare-none"));
+    run(&mut h, "api.save_example");
+    run(&mut h, "api.send");
+    until(&mut h, &s.i18n.t_args("diff-count", &[("n", "3")]));
+    h.run_steps(3);
+    let texts = painted_texts(&h);
+    let has = |t: &str| texts.iter().any(|x| x == t);
+    // The status and the field that stayed are not listed.
+    assert!(has("x-run") && has("run-0") && has("run-1"), "{texts:?}");
+    assert!(has("password") && has("\"typed-1\""), "{texts:?}");
+    assert!(
+        has("\"*** 0\"") && has("\"*** 1\"") && !has("same"),
+        "{texts:?}"
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains(KNOWN) && t.contains("*** "))
+    );
+
+    // The dropdown, not the column header of the same name.
+    let before = s.t("api-compare-before");
+    h.get_all_by_role(egui::accesskit::Role::ComboBox)
+        .find(|n| n.value().is_some_and(|v| v.contains(&before)))
+        .unwrap()
+        .click();
+    h.run_steps(3);
+    h.get_all_by_label("200 OK").last().unwrap().click();
+    until(&mut h, &s.i18n.t_args("diff-count", &[("n", "2")]));
+    h.run_steps(3);
+    let texts = painted_texts(&h);
+    assert!(!texts.iter().any(|t| t == "password"), "{texts:?}");
 }

@@ -3,6 +3,7 @@
 //! find/replace and go-to-line bars.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Vec2};
 use hs_ui::icons::ph;
@@ -31,6 +32,7 @@ pub struct EditorTheme {
     pub error: Color32,
     pub warning: Color32,
     pub info: Color32,
+    pub success: Color32,
     pub dark: bool,
 }
 
@@ -62,6 +64,7 @@ impl EditorTheme {
         t.error = theme.error;
         t.warning = theme.warning;
         t.info = theme.secondary;
+        t.success = theme.success;
         t
     }
 
@@ -80,6 +83,7 @@ impl EditorTheme {
             error: Color32::from_rgb(0xF0, 0x5A, 0x5A),
             warning: Color32::from_rgb(0xD9, 0xB0, 0x2A),
             info: Color32::from_rgb(0x3F, 0x9C, 0xEE),
+            success: Color32::from_rgb(0x3C, 0xB3, 0x71),
             dark: true,
         }
     }
@@ -98,6 +102,7 @@ impl EditorTheme {
             error: Color32::from_rgb(0xC8, 0x1E, 0x1E),
             warning: Color32::from_rgb(0xA7, 0x87, 0x00),
             info: Color32::from_rgb(0x00, 0x75, 0xD3),
+            success: Color32::from_rgb(0x1F, 0x8A, 0x4C),
             dark: false,
         }
     }
@@ -133,9 +138,54 @@ pub struct EditorResponse {
     /// A click in the gutter (left of the line numbers): the 0-based line
     /// (toggles a breakpoint).
     pub gutter_clicked: Option<usize>,
+    /// A click on a test's run mark ([`EditorView::run_marks`]): the
+    /// 0-based line.
+    pub run_mark_clicked: Option<usize>,
     /// A click on a line's implementations arrow
     /// ([`EditorView::impl_marks`]): the 0-based line.
     pub impl_mark_clicked: Option<usize>,
+}
+
+/// The tests of a text, and the versions of it and of its tree.
+type FoundTests = ((u64, u64), Arc<Vec<crate::TestMark>>);
+
+/// The mark beside a test: what the last run said of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunMark {
+    /// Not run, or skipped.
+    Ready,
+    Passed,
+    Failed,
+}
+
+impl RunMark {
+    fn on(marks: &[(usize, Self)], line: usize) -> Option<Self> {
+        let i = marks.binary_search_by_key(&line, |m| m.0).ok()?;
+        Some(marks[i].1)
+    }
+
+    /// A play triangle; on a disc with a tick or a cross once it has run.
+    fn draw(self, painter: &egui::Painter, c: Pos2, r: f32, theme: &EditorTheme) {
+        let at = |x: f32, y: f32| Pos2::new(c.x + x * r, c.y + y * r);
+        let ink = egui::Stroke::new(1.5, theme.gutter_bg);
+        match self {
+            Self::Ready => {
+                let points = vec![at(-0.6, -0.85), at(0.9, 0.0), at(-0.6, 0.85)];
+                let shape = egui::Shape::convex_polygon(points, theme.success, egui::Stroke::NONE);
+                painter.add(shape);
+            }
+            Self::Passed => {
+                painter.circle_filled(c, r, theme.success);
+                painter.line_segment([at(-0.5, 0.0), at(-0.1, 0.45)], ink);
+                painter.line_segment([at(-0.1, 0.45), at(0.55, -0.4)], ink);
+            }
+            Self::Failed => {
+                painter.circle_filled(c, r, theme.error);
+                painter.line_segment([at(-0.4, -0.4), at(0.4, 0.4)], ink);
+                painter.line_segment([at(-0.4, 0.4), at(0.4, -0.4)], ink);
+            }
+        }
+    }
 }
 
 /// A diagnostic underline: a char range and how serious it is.
@@ -290,6 +340,16 @@ pub struct EditorView {
     pub impl_marks: Vec<usize>,
     /// The arrow's tooltip.
     pub impl_mark_tip: String,
+    /// Keep the same slot for the marks beside tests, which win over an
+    /// arrow on the same line.
+    pub run_slot: bool,
+    /// 0-based lines with a test, in order: each wears a mark a click runs
+    /// it by ([`EditorResponse::run_mark_clicked`]).
+    pub run_marks: Vec<(usize, RunMark)>,
+    /// The mark's tooltip.
+    pub run_mark_tip: String,
+    /// The tests last found, and the text and parse they were found in.
+    tests: Option<FoundTests>,
     /// Ranges of lines can be folded (editor.md §4.5): an arrow beside
     /// each, in a slot left of the text. Off by default.
     pub folding: bool,
@@ -341,6 +401,10 @@ impl EditorView {
             link_hover: false,
             impl_slot: false,
             impl_marks: Vec::new(),
+            run_slot: false,
+            run_marks: Vec::new(),
+            run_mark_tip: String::new(),
+            tests: None,
             impl_mark_tip: String::new(),
             folding: false,
             minimap: false,
@@ -421,7 +485,7 @@ impl EditorView {
 
         let (font, cell) = self.cell(ui);
         // The implementations arrows' slot, between the number and the text.
-        let impl_slot = if self.show_gutter && self.impl_slot {
+        let impl_slot = if self.show_gutter && (self.impl_slot || self.run_slot) {
             IMPL_SLOT_CELLS * cell.x
         } else {
             0.0
@@ -532,7 +596,8 @@ impl EditorView {
                 let line = line_under(p)?;
                 (impl_slot > 0.0
                     && (p.x - mark_cx).abs() <= impl_slot / 2.0
-                    && self.impl_marks.contains(&line))
+                    && (RunMark::on(&self.run_marks, line).is_some()
+                        || self.impl_marks.contains(&line)))
                 .then_some(line)
             };
             // The folding arrows in sight, and the line a point is on the
@@ -568,7 +633,11 @@ impl EditorView {
                 && let Some(p) = response.interact_pointer_pos()
             {
                 if let Some(marked) = mark_at(p) {
-                    resp.impl_mark_clicked = Some(marked);
+                    if RunMark::on(&self.run_marks, marked).is_some() {
+                        resp.run_mark_clicked = Some(marked);
+                    } else {
+                        resp.impl_mark_clicked = Some(marked);
+                    }
                 } else {
                     resp.gutter_clicked = line_under(p);
                 }
@@ -582,13 +651,15 @@ impl EditorView {
             }
             if response.hovered()
                 && let Some(p) = ui.input(|i| i.pointer.hover_pos())
-                && mark_at(p).is_some()
+                && let Some(line) = mark_at(p)
             {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                if !self.impl_mark_tip.is_empty() {
-                    response
-                        .clone()
-                        .on_hover_text_at_pointer(self.impl_mark_tip.as_str());
+                let tip = match RunMark::on(&self.run_marks, line) {
+                    Some(_) => &self.run_mark_tip,
+                    None => &self.impl_mark_tip,
+                };
+                if !tip.is_empty() {
+                    response.clone().on_hover_text_at_pointer(tip.as_str());
                 }
             }
             if response.clicked()
@@ -983,7 +1054,10 @@ impl EditorView {
                 }
                 // The implementations arrow, right of the number: a disc
                 // with a down arrow cut into it.
-                if impl_slot > 0.0 && self.impl_marks.contains(&line) {
+                if let Some(mark) = RunMark::on(&self.run_marks, line).filter(|_| impl_slot > 0.0) {
+                    let c = Pos2::new(mark_cx, y + cell.y / 2.0);
+                    mark.draw(&painter, c, (cell.y * 0.36).clamp(4.0, 8.0), theme);
+                } else if impl_slot > 0.0 && self.impl_marks.contains(&line) {
                     let c = Pos2::new(mark_cx, y + cell.y / 2.0);
                     let r = (cell.y * 0.36).clamp(4.0, 8.0);
                     painter.circle_filled(c, r, theme.info);
@@ -1218,6 +1292,20 @@ impl EditorView {
             any |= buf.reveal(buf.char_to_line_col(c.head).0);
         }
         any
+    }
+
+    /// The tests in the text, from its syntax tree; found again only when
+    /// the text or its tree has changed.
+    pub fn tests(&mut self, buf: &Buffer) -> Arc<Vec<crate::TestMark>> {
+        let key = (buf.version(), self.highlighter.stamp());
+        if let Some((k, found)) = &self.tests
+            && *k == key
+        {
+            return found.clone();
+        }
+        let found = Arc::new(self.highlighter.tests(buf));
+        self.tests = Some(((buf.version(), self.highlighter.stamp()), found.clone()));
+        found
     }
 
     /// The ranges that can fold and touch `lines`.

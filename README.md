@@ -277,6 +277,8 @@ Across every activity (2026-11-06/07):
 | **Debugger** — breakpoints in the gutter (F9), the stopped line with an arrow, Continue/Step controls (F5, F10, F11), and the Variables tab of the debug panel; adapters (CodeLLDB, lldb-dap, debugpy, delve, netcoredbg) are installed by you, configurations come from `.hyperstack/debug.json`, `.vscode/launch.json` or are generated; with the Log Level at Debug, every request, response and event of a session is written to the log by its name and numbers, never its values | **Call Stack** — frames of the paused thread; clicking one shows its variables and line |
 | ![AI Cascade](docs/screenshots/editor-ai-cascade.png) | |
 | **Cascade** — toggle it beside the scope to keep the assistant working on the updated file, one reviewable step at a time | **Terminal in the editor** (Ctrl+`) — a shell at the foot of the pane, started in the project's folder, several side by side; Run (F5) and Build go there, and a web app opens in the Browser at the address it prints |
+| ![Local History](docs/screenshots/editor-local-history.png) | ![One test class run from the gutter](docs/screenshots/editor-tests.png) |
+| **Local History** (Ctrl+Alt+Shift+5) — earlier versions of a file, kept on each save without Git: pick one to see what changed since, and Restore puts it back as one undo step. 30 days and 200 MB by default, set or turned off in Settings → Editor; `.env`, key and credential files are never kept | **Run a test** (Ctrl+Shift+F10) — an arrow beside each Rust and Java test, module and class runs just that, with Cargo, Maven or Gradle; the Tests panel (Alt+4) lists what failed first, with its output, and a click goes to the line it failed on |
 
 ### Git
 
@@ -290,11 +292,22 @@ Across every activity (2026-11-06/07):
 | **Merge editor** — a conflicted file opens three ways: ours, base and theirs over a result you can edit. Changes of one side are already in it; each conflict takes Ours, Theirs, Both, Base or your own text, with Previous and Next between them; **Save** keeps Git's markers for what is still open, and **Save and Mark Resolved** stages the file | **Interactive Rebase** — commits oldest first with Pick / Squash / Fixup / Drop and move arrows; merge, rebase and cherry-pick offer Continue / Skip / Abort when Git pauses |
 | ![Tags](docs/screenshots/editor-git-tags.png) | ![Commit prefix](docs/screenshots/editor-git-prefix.png) |
 | **Tags** - lightweight or annotated, created from their own menu and pushed or deleted per tag | **Commit prefixes** - pick a Conventional Commit type; it is inserted once with its meaning, and Clear Prefix removes it |
+| ![Bisect](docs/screenshots/git-bisect.png) | |
+| **Bisect** (Ctrl+Alt+B) - give the last good commit and a bad one, try what Git checks out and press Good, Bad or Skip: the bar says how many tries are left and in the end names the first bad commit; Stop goes back to your branch | |
 
 **The Git activity** (2026-10-29/30, v0.98 to v0.103, spec
 [docs/tools/git-activity.md](docs/tools/git-activity.md)) sits right after
 Editor in the rail and manages repositories SourceTree-style, apart from
 whatever the editor has open.
+
+**A repository's own commands wait for you**: when a repository brings
+commands for git to run - filters (as git-crypt and LFS set up), hook
+scripts, an ssh command, a credential helper, a signing program, a merge
+or diff driver - the Git activity and the Editor's Commit column show a
+bar. Until you press Review Commands and Trust Repository they are off:
+reading and comparing work, and everything else waits. A changed command
+or hook asks again. What your own global git config names is never asked
+about.
 
 <p align="center"><img src="docs/screenshots/git-walkthrough.gif" alt="Git activity walkthrough: the dashboard, File Status with a hunk's Stage and Discard under a paused merge, the conflict editor, the History graph with a commit's files, blame, the Git Flow panel, a branch's menu, the AI Assistant with the repository as context, Settings → Git and a credential form" width="960"></p>
 
@@ -395,8 +408,8 @@ answers only.
 | **Terminal** — shell profiles in the sidebar, colours, restart/clear, opened here from the editor with "Open Terminal Here" | **Search** (Ctrl+Shift+F) — plain or regex, match case, every hit highlighted, "n of m" |
 | ![Shell list](docs/screenshots/terminal-shells.png) | ![Ctrl+click a file location](docs/screenshots/terminal-links.png) |
 | **Shell list** - the shells found on the machine, ordered by preference: here PowerShell 7, Windows PowerShell, Command Prompt, Nushell, Git Bash and a WSL distro (Ubuntu 24.04) | **Links** - hold Ctrl to underline a URL or `path:line:col`; Ctrl+click opens it in the browser or the editor |
-| ![CLI tools](docs/screenshots/terminal-cli.png) | |
-| **CLI tools** (Settings → Terminal) - a profile such as `cmd /k echo Hello from CLI`, `mysql`, `psql`, `claude` or `opencode` opens a terminal tab and types its command line once the shell is ready | |
+| ![CLI tools](docs/screenshots/terminal-cli.png) | ![Commands with their time and exit code](docs/screenshots/terminal-commands.png) |
+| **CLI tools** (Settings → Terminal) - a profile such as `cmd /k echo Hello from CLI`, `mysql`, `psql`, `claude` or `opencode` opens a terminal tab and types its command line once the shell is ready | **Commands** - in PowerShell, bash and zsh each command has a bar (green, or red where it failed), its time and its exit code; Ctrl+Shift+Up and Down go from one to the next, Copy Output (Ctrl+Shift+Y) takes what one printed. Your own prompt and profile stay as they are; Settings → Terminal → Shell Integration turns it off |
 
 Shells and CLIs wear their products' logos - PowerShell, Command Prompt,
 Git Bash, WSL distros, Nushell, and Claude Code, OpenCode, Kilo Code and
@@ -415,6 +428,8 @@ shell's tab and the keyboard goes straight to the shell.
 | **Protected environment** — the file pane is read-only until Allow Writes; a refused change names the environment | |
 | ![SSH tunnels](docs/screenshots/ssh-tunnels.png) | ![Monitor strip and broadcast](docs/screenshots/ssh-monitor.png) |
 | **Tunnels** — local port forwards (`ssh -L`); New Tunnel form in the sidebar; a Tunnels pane above the shell with forwards **kept on the host** that start on connect | **Monitor and Broadcast** — CPU, load, memory, disk, uptime and top processes read every five seconds over the exec channel; Broadcast sends what is typed to every other open shell of the host |
+| ![One command on many hosts](docs/screenshots/ssh-many-hosts.png) | |
+| **Run on Many Hosts** (Ctrl+Alt+Shift+1) — one command on the saved hosts you tick, five at a time: a row per host with exit code, time and output, and the ones that answer differently from most marked. A protected environment asks first, a read-only host cannot be ticked, and Stop ends the command on the hosts | |
 | | |
 | **Clipboard** — Copy puts a remote entry (a folder with everything in it) on the system clipboard; paste uploads what the clipboard holds (Windows) | |
 
@@ -447,6 +462,8 @@ overwrite and delete confirmations stay on top.
 | **Guarded delete** — prefixes and protected environments need the bucket name typed; shows versioning | **Edit objects** — double-click opens it in the editor; saving puts it back |
 | ![S3 preview column](docs/screenshots/s3-preview.png) | ![S3 on a protected environment](docs/screenshots/s3-allow-writes.png) |
 | **Preview** - the clicked object in a column of its own: a Preview heading, the file with its kind's icon, and its content | **Protected environment** - writes are refused with the environment's name until Allow Writes |
+| ![Storage map of a bucket](docs/screenshots/s3-map.png) | |
+| **Storage Map** (Ctrl+Alt+Shift+F1) - which folders use the space: the areas by size, the same as a table, and a click into a folder; it reads the listing only, with progress and Cancel | |
 
 Stores wear their provider's logo (AWS, MinIO…) in the sidebar, the tab
 and the dashboard. Click an object and a **preview** column beside its
@@ -470,8 +487,8 @@ downloads and presigned URLs are not held back; the typed delete stays on top.
 |---|---|
 | ![Containers dashboard](docs/screenshots/containers-dashboard.png) | ![A Docker engine: containers](docs/screenshots/containers-docker.png) |
 | **Dashboard** — every engine and cluster the workspace knows (Docker and Podman engines, Kubernetes contexts, Windows containers), **Scan Local** to find the ones on this machine and in WSL, the saved commands and Compose files, and the open tabs with their last picture | **An engine's tab** — the host's figures (running, stopped, images, volumes, networks), then Containers, Projects (Compose), Images, Volumes, Networks and the Swarm stacks, services and nodes as tables with a filter; a selected container's row offers start, stop, restart, remove, its logs (streamed into the Logs activity) and a shell in it |
-| ![Images](docs/screenshots/containers-images.png) | |
-| **Images and the rest** — images with size, age and id (pull, remove, prune), volumes and networks; a Kubernetes context shows namespaces, pods, workloads, services, config, nodes, events and custom resources, with YAML, pod logs, restart / scale / delete, `apply` behind a server-side dry-run diff, and port forwards; destructive verbs are guarded and read-only on a protected environment | |
+| ![Images](docs/screenshots/containers-images.png) | ![Why did it restart](docs/screenshots/containers-why.png) |
+| **Images and the rest** — images with size, age and id (pull, remove, prune), volumes and networks; a Kubernetes context shows namespaces, pods, workloads, services, config, nodes, events and custom resources, with YAML, pod logs, restart / scale / delete, `apply` behind a server-side dry-run diff, and port forwards; destructive verbs are guarded and read-only on a protected environment | **Why Did It Restart** (Ctrl+Alt+Shift+3) — how the last run of a pod or a container ended, in a sentence: out of memory with its limit, a failed probe, a command that failed or could not start, or stopped from outside; then the exit code, the times, the log of that run and the events |
 
 The column of item kinds (Containers, Projects, Images, Volumes, Networks,
 Swarm…) uses larger pictures, each kind in its own colour, and a
@@ -483,6 +500,9 @@ Also SQL Server, ClickHouse and DuckDB, and Oracle and Db2 through the
 vendor's ODBC driver, which you install (Oracle Instant Client ODBC, IBM Data
 Server Driver for ODBC and CLI); the connection form lists the drivers ODBC
 finds. Db2 is not yet verified against a server.
+
+**Query tabs keep their text**: every query tab comes back after a restart
+with what was typed in it, saved or not (up to 1 MiB a tab).
 
 <p align="center"><img src="docs/screenshots/database-walkthrough.gif" alt="Database tool walkthrough: expand the schema tree and open a table's rows, write a join with completion, run it, run a script whose last statement fails with the error underlined in the editor, then on the protected Production connection see a DELETE refused, allow writes, and get asked to type the table name" width="960"></p>
 
@@ -506,6 +526,8 @@ finds. Db2 is not yet verified against a server.
 | **Table designer** — Design Table… or New Table… opens a tab beside the queries: columns, indexes and foreign keys as a form (index and key columns picked from the table's and the referenced table's columns), the ALTER or CREATE script underneath, what the engine cannot do in place said in the script, and Apply through the same guards as a typed script; New Query or a history entry brings its own tab back to the front | **Schemas and databases** — right-click the tree to create, rename or drop a schema (a database on MySQL and ClickHouse), and on PostgreSQL and SQL Server a Databases group does the same for whole databases; a dialog shows the statement first, a drop asks for the name to be typed, CASCADE is an option that starts off, and what an engine cannot do is disabled with the reason |
 | ![Schema compare and migration](docs/screenshots/db-compare.png) | ![Data compare](docs/screenshots/db-data-compare.png) |
 | **Compare Schema** against another saved connection — tables, columns, keys and indexes as New / Missing / Differs with both spellings side by side, and a generated migration whose additive steps are SQL and whose drops are commented out | **Compare Table Data** — one table sampled on both sides by primary key under a row bound, the rows that are new, missing or differ (with the columns that differ named), and generated INSERT / UPDATE with deletes left commented |
+| ![A result as a chart](docs/screenshots/db-chart.png) | ![A result compared with a pinned one](docs/screenshots/db-pin.png) |
+| **Chart** (Ctrl+Alt+Shift+F11) - the rows shown as bars or lines: which column is the axis and which are the values is picked for you and can be changed; series of a far smaller scale get an axis of their own at the right | **Pin** (Ctrl+Alt+Shift+F2) and **Compare to Pinned** (Ctrl+Alt+Shift+F3) - keep a result, run the query again, and see the rows added, removed and changed by the table's key or by the columns picked |
 
 ### Redis
 
@@ -517,6 +539,8 @@ finds. Db2 is not yet verified against a server.
 | **Console** - raw commands with history and completion, numbered replies and guards on a protected environment, whose tab is read-only until its unlock is confirmed (it asks first, naming the environment) | **Info** - memory, clients, ops/s, hit rate, keys and uptime as cards with five-minute sparklines, role and persistence, and every raw INFO section folded under them |
 | ![Tools: big keys](docs/screenshots/redis-tools.png) | ![Streams](docs/screenshots/redis-streams.png) |
 | **Tools** - **Slow Log** as a table with the clicked entry's detail below and each duration coloured from DEBUG to ERROR by how slow it was, Client List table (kill is guarded), the **big-key finder** (SCAN + MEMORY USAGE, top N with type, length and TTL, cancellable) and **Bulk Ops** that preview the keys a pattern matches before delete / expire / persist / rename-prefix, with the pattern typed back on a protected environment | **Streams** - length, consumer groups with pending counts, last id and the newest entries; **Pub/Sub** subscribes to channels and patterns on a second connection and publishes |
+| ![Watching a key](docs/screenshots/redis-watch.png) | |
+| **Watch** (Ctrl+Alt+Shift+Z) - the open key read again every 1 to 30 seconds while its tab is in front, with what changed, was added or removed told and coloured | |
 
 ### Logs
 
@@ -528,6 +552,8 @@ finds. Db2 is not yet verified against a server.
 | **Parsers and filters** — plain, JSON lines, logfmt, syslog, Nginx/Apache, PostgreSQL and JVM thread dumps detected from the first lines, levels normalised, terminal colour codes stripped at ingest so a coloured container log is readable *and* parsable, stack traces glued to their line; a thread dump becomes one record per thread with its state, locks and top frame as filterable fields (**Open Thread Dump…**, or paste one); filter chips (text, regex, level ≥, field, time; negatable), highlight rules, Follow and Pause, Find, Jump to Time, bookmarks, Save Filtered… | **App log in the dock** — the bottom dock's Logs tab shows HyperStack's own log at the level set in Settings → General → Behaviour, with a level picker, search, Copy and Clear; every error a tool reports lands there too |
 | ![Merged sources with statistics](docs/screenshots/logs-merge.png) | ![Windows Event Log](docs/screenshots/logs-eventlog.png) |
 | **Merge and statistics** — several saved sources in one view in time order, each record tagged with its source; the Statistics panel counts the filtered window by level, rate per minute, commonest messages and field values; highlight rules can **Alert** (a toast in front, a bell count on the tab behind, with a cooldown) | **journald and the Windows Event Log** — `journalctl -o json` on this machine or an SSH host with the unit's fields kept, and the Event Log followed through `Get-WinEvent` with levels mapped |
+| ![Patterns](docs/screenshots/logs-patterns.png) | |
+| **Patterns** (Ctrl+Alt+Shift+2) — every kind of message as one row, its numbers, names and ids left out: how often, the worst level, first and last seen, and **New** when it was first seen after a time you give. A click filters the list to it; counted in the background, so a large file stays usable | |
 
 Each saved source wears a colour of its own, picked by its place in the
 list so it is stable across restarts, on its sidebar row, its tab and its
@@ -590,6 +616,8 @@ One tab per build server or automation controller: **Jenkins**, **TeamCity**, **
 | **Dashboard** - saved servers with their products' marks, and totals from the servers open in tabs | **Runs and the log** - a job's runs with state, ref, duration and who, and the selected run's log followed while it runs |
 | ![Cancel a run](docs/screenshots/automation-cancel.png) | ![Settings → Automation](docs/screenshots/automation-settings.png) |
 | **Guards** - Cancel asks first; a protected environment's tab is read-only and the driver refuses Run and Cancel too, until the toolbar's unlock is confirmed: it asks first, naming the environment | **Settings → Automation** - a button per kind, and the credential the server takes (a Jenkins user and API token here), kept in the vault |
+| ![A failed run beside the last good one](docs/screenshots/automation-compare.png) | |
+| **Compare with Last Good Run** (Ctrl+Alt+Shift+4) - a failed run beside the last one that passed: the first line of its log that the good one does not have, times and ids left out, the parameters that differ and the commits between them; what a server does not give is said | |
 
 - **Jobs** - Jenkins jobs (folders flattened), TeamCity build configurations, workflows, a GitLab project's refs with pipelines, AWX job templates, Puppet nodes with their latest report, each with its last run.
 - **Projects** - a searchable column beside the jobs, hidden from the toolbar's first button: Jenkins folders, TeamCity and AWX projects, the connection's repository; pick one and the jobs list shows only its jobs.
@@ -609,6 +637,10 @@ One tab per issue tracker or wiki: **Jira** (Cloud and Data Center), **Redmine**
 | **Dashboard** - saved trackers with their products' marks, and totals from the trackers open in tabs | **Query and item** - the tracker's own query language with saved queries, the items with More, and the selected item's fields, description and comments as Markdown |
 | ![Review an edit](docs/screenshots/tracker-review.png) | ![Settings → Tracker](docs/screenshots/tracker-settings.png) |
 | **Guards** - Edit shows what will change, field by field, before it is sent; a read-only or protected connection disables every write and the driver refuses them too; a protected one's unlock asks first, naming the environment | **Settings → Tracker** - a button per kind, Cloud or Data Center for Atlassian's, and the credential the tracker takes (a Redmine API key here), kept in the vault |
+
+- **Start Work** (Ctrl+Alt+S) - from an issue in one step: a branch named after it in the project you pick, its status moved and the project opened in the Editor. The branch comes first; when Git refuses, nothing else is done.
+
+![Start Work on an issue](docs/screenshots/tracker-start-work.png)
 
 - **Query** - JQL for Jira, CQL for Confluence, and for the others the words GitHub uses (`is:open label:bug assignee:ada`); saved queries are kept with the tracker.
 - **Projects and Search Builder** (Redmine and Jira) - a searchable projects column, hidden from the toolbar's first button, runs the list for the picked project; the Search Builder's dropdowns (status, assignee, author, type, priority, from the server) write the query into the bar and run it.
@@ -649,8 +681,8 @@ Apache **Hop** projects, read from their folder and read-only, and **Hop Servers
 | **A transform's detail** - beside the canvas and the list: its facts and its type's own fields, the SQL statement in the read-only editor | **Metadata → Connections** - the project's connections with the clicked one's detail, its password *Not shown*, and Open in Database |
 | ![A Hop project's variables](docs/screenshots/etl-variables.png) | ![A Hop Server's tab](docs/screenshots/etl-server.png) |
 | **Variables** - what `project-config.json` sets, a value masked when its name is a secret by whole words | **A Hop Server** - its status figures, its pipelines and workflows newest first, and the picked run beside them: its facts, its transforms with their row counts and its log, coloured by level |
-| ![Settings → ETL](docs/screenshots/etl-settings.png) | |
-| **Settings → ETL** - the Hop projects and the Hop Servers, and the picked server's form: its name, URL, credential, TLS and environments, with Test Connection | |
+| ![Settings → ETL](docs/screenshots/etl-settings.png) | ![The tables a Hop project reads and writes](docs/screenshots/etl-tables.png) |
+| **Settings → ETL** - the Hop projects and the Hop Servers, and the picked server's form: its name, URL, credential, TLS and environments, with Test Connection | **Tables** - every database table the project names, how many transforms and actions read and write it, and which ones |
 
 ### Identity
 
@@ -662,10 +694,12 @@ One tab per identity server, **Keycloak** first (22 to 26), through its Admin RE
 | **Dashboard** - saved servers with the Keycloak mark, figures from the open tabs, and every change this workspace sent, with its outcome | **Users** - search with Exact and a status filter, paged with the server's count; the user's Details, Attributes, Credentials, Groups, Role Mapping and Sessions beside the list |
 | ![Delete with a typed confirmation](docs/screenshots/identity-delete.png) | ![Settings → Identity](docs/screenshots/identity-settings.png) |
 | **Guards** - deleting, regenerating a secret or logging out a realm asks for the name to be typed; a save shows each changed field before → after | **Settings → Identity** - Client Credentials, Admin Password or an Offline Token, the secret in the vault, Verify TLS or a CA file, and Test Connection filling the realm lists |
+| ![Why a user has a role](docs/screenshots/identity-why.png) | |
+| **Why?** - each way a user comes to a role: assigned to them, or through a group and the composite roles that hold it | |
 
 - **Sections** - Users, Groups (a tree loaded a level at a time), Realm Roles, Client Roles, Clients (settings, secret shown for 30 s and copied with the clipboard cleared after 60 s, regenerate, service-account roles), Sessions, Login Events and Admin Events (filters, the level word in the log colours), Realm Settings, and Export Realm as a cancellable job.
 - **Writes** - add users, groups, sub-groups, roles and clients; edit through read-merge-write so fields not on the form are kept; enable, disable, reset a password (temporary by default, with the realm's password policy shown), log out, join groups, assign roles.
-- **Looking deeper** - Show Effective lists the realm and client roles a user holds through composites and groups; Include Sub-Group Users lists a group's members across its whole subtree; the realm export and admin events open as JSON in the read-only editor (colours, search).
+- **Looking deeper** - Show Effective lists the realm and client roles a user holds through composites and groups, and **Why?** on a role lists every way they come to it; Include Sub-Group Users lists a group's members across its whole subtree; the realm export and admin events open as JSON in the read-only editor (colours, search).
 - **Version** - Keycloak shows its version only to master-realm admins; a realm-scoped account can add an optional Version Lookup account in Settings → Identity, used once on connect to read it for the tab's header.
 - **LDAP directories** - OpenLDAP, 389 Directory Server, FreeIPA, OpenDJ and any LDAP v3 directory through the same Users and Groups pages: `ldap://`, `ldaps://` or StartTLS, a bind DN with its password in the vault (or an anonymous, read-only bind), the users and groups bases and filters; search, create, edit attributes, rename, reset a password, nested and posix groups, join and leave. A directory's naming contexts are its realms; the **Directory** section shows the tree a level at a time, with every attribute of an entry in a raw editor (reviewed before save), Move To and Delete; the sections a directory has no use for are shown disabled with the reason.
 - **Active Directory** - a domain controller (Active Directory or Samba AD) as its own connection kind, bound with a user principal name over `ldaps://` or StartTLS. Accounts are listed by logon name with their Enabled state; a user's page has Enable / Disable, a Locked Out chip with **Unlock**, Change Password at Next Logon and an **Account Expires** date. Reset Password is sent only over an encrypted connection and refused in words on a plain one. A new account starts disabled until it has a password. Groups show their kind (Security or Distribution) and scope; a user's Groups tab lists the effective membership, with the groups reached through another group marked Inherited.
@@ -688,13 +722,14 @@ One tab per message broker: **RabbitMQ** (through its management API), **Kafka**
 | **Dashboard** - saved brokers, and totals of queues, topics and ready messages from the brokers open in tabs | **Peek** - a RabbitMQ queue read without losing its messages: the requeue is stated first, then headers, properties and the body |
 | ![Kafka consumer lag](docs/screenshots/queue-kafka-lag.png) | ![Settings → Queue](docs/screenshots/queue-settings.png) |
 | **Consumer lag** - a Kafka group's committed offset, latest offset and lag per partition, beside the topic list | **Settings → Queue** - one button per broker kind, the brokers list, and a credential of whichever kind the broker takes, kept in the vault |
-| ![Publish with broker picks](docs/screenshots/queue-publish-picks.png) | |
-| **Publish** - a RabbitMQ message's Exchange and Routing Key filled from what the broker lists, the exchange list open | |
+| ![Publish with broker picks](docs/screenshots/queue-publish-picks.png) | ![Sending dead letters back](docs/screenshots/queue-send-back.png) |
+| **Publish** - a RabbitMQ message's Exchange and Routing Key filled from what the broker lists, the exchange list open | **Send Back** - where the messages of a RabbitMQ dead-letter queue came from and why, before any of them is moved |
 
 - **Destinations** - queues, topics or streams with the figures their kind has (RabbitMQ ready / unacked / consumers / rates per vhost, Kafka partitions and offsets, a stream's length and groups, NATS messages and consumers, and for MQTT the topics seen during a bounded look at `#`), refreshed while the tab is on screen.
 - **Peek** reads up to 50 messages (1 MB) without consuming them, JSON pretty-printed and binary shown as hex with its headers; RabbitMQ can only read by requeueing, and the pane says so before the first peek.
 - **Publish** to a destination picked from the broker's list, with headers, a routing key or record key, a partition, or QoS and retain; the RabbitMQ exchange and routing key, the NATS subject and the Kafka partition are picked from what the broker lists, or typed.
 - **Consumers** - Kafka groups with lag per partition (cancellable, with progress), Redis stream groups with pending and lag, NATS consumers, RabbitMQ consumers; **Bindings** for a RabbitMQ queue.
+- **Send Back** (RabbitMQ, Ctrl+Alt+Shift+F4) returns the messages of a dead-letter queue to the queues they came from, or to one you pick: each is copied first and taken off only when the broker has it there; the first that cannot be sent ends the run with the reason, and the queue's name is typed to confirm. Classic and quorum queues both; before RabbitMQ 4.3 a quorum queue with a delivery limit is not read, by Peek or Send Back, because each read there counts towards dropping the message.
 - **Guards** - Purge asks first, Delete asks for the name to be typed, and a protected environment's tab is read-only with the driver refusing writes too, until the toolbar's unlock is confirmed for that tab: it asks first, naming the environment.
 - **Credentials** - username and password, token or API key, whichever the broker takes, in the vault; Kafka SASL PLAIN, SCRAM-SHA-256/512 and OAUTHBEARER.
 
@@ -708,6 +743,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 | **Dashboard** - five saved servers, each with its product's coloured mark, and the messages and unread mail of the servers open in tabs | **A server's tab** - the list (subject first) beside the picked message, here MailCatcher's weekly report on its HTML tab: the sanitised preview in blocks (its links and its source scroll under it), with the action row below |
 | ![An Inbucket mailbox](docs/screenshots/email-inbucket-mailbox.png) | ![A Mailpit tab](docs/screenshots/email-mailpit.png) |
 | **Mailboxes** - Inbucket's `ada` mailbox picked above the search field, the weekly report on its HTML tab | **Mailpit** - the unread and attachment marks beside the subject, the weekly report's HTML preview and the action row |
+| ![Two mails compared](docs/screenshots/email-compare.png) | ![A mail at the width of a phone](docs/screenshots/email-width.png) |
+| **Compare** (Ctrl+Alt+Shift+F12) - a mail beside another of the list: the headers, the links and the text that differ. Nothing the mails link to is loaded | **Width View** (Ctrl+Alt+Shift+W) - the mail itself as a phone (375 px) or a desktop (1024 px) draws it, with scripts, forms, links and everything remote blocked. Windows only |
 
 - **The list** - the unread mark (where the server keeps the flag) and the attachment mark, then Subject, From, Received, Size and To, newest first, with the status line and paging. The search goes to the server where it searches (Mailpit's `from:`, `to:`, `subject:`, `is:unread`, `has:attachment` …; MailHog's sender, recipient or content; smtp4dev's terms) and is done in HyperStack elsewhere, which the status line says. Click, Ctrl+click and Shift+click select several; the arrow keys walk the list.
 - **Mailboxes** - smtp4dev's are listed by the server; Inbucket cannot list its own, so the connection names the ones to watch (Settings → Email → **Mailboxes**). The Mailbox field above the search picks or types one.
@@ -730,6 +767,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 | **Export** and **Import** (Ctrl+Alt+E, Ctrl+Alt+I) - a collection, or what the filter matches, to a JSON array, JSON Lines, MongoDB Extended JSON or CSV; and a file into MongoDB or CouchDB with a preview, a type per CSV column, new documents or replace what matches, and a dry run | **Copy To** (Ctrl+Alt+O; MongoDB and CouchDB) - to another connection, database or name, with fields masked, left out or renamed; one that was stopped goes on from there, and a protected target asks for its environment's name |
 | ![Views](docs/screenshots/nosql-views.png) | ![Replication](docs/screenshots/nosql-replication.png) |
 | **Views** (Ctrl+Alt+W; CouchDB) - a database's views in the browse column, asked by key, start and end key, reduced and grouped, with the document of a row beside it; **New View**, **Edit View** and **Delete View**, where a function CouchDB refuses shows the server's own error and a design document changed meanwhile is not overwritten | **Replication** (Ctrl+Alt+Y; CouchDB) - what the server replicates, with its state, the documents copied and its reason when it fails; **New Replication** from one saved connection to another, once or continuously, and **Cancel** or **Remove**, which ask first |
+| ![Two documents compared](docs/screenshots/nosql-compare.png) | |
+| **Compare** (Ctrl+Alt+Shift+F8) - the open document beside another of the results or a pasted one, field by field; the order of fields is no difference | |
 
 Click a document in Find or Aggregate and its JSON opens in a resizable
 column to the right of the results; the database column can be hidden
@@ -839,8 +878,8 @@ collection keeps its own filter, and a read in flight can be cancelled
 | **Server-Sent Events** - send a request that is answered with an event stream and its events are listed as they arrive; a dropped stream is asked for again from the last event, until Stop | **GraphQL** - a query with its variables; Fetch Schema lists the server's types, fields and arguments beside it, and a server's errors stand above the response |
 | ![Saved examples](docs/screenshots/api-examples.png) | ![Mock server](docs/screenshots/api-mock.png) |
 | **Saved examples** - Save as Example keeps a response with its request, secrets in a JSON body masked; the Examples tab edits its name, status, headers and body, and Export as OpenAPI writes it into the document | **Mock server** - answers on this computer with a collection's saved examples, or an OpenAPI file's: matched by path, method, query and headers, with parts of the request filled in, and every request listed; other computers only when asked for |
-| ![gRPC](docs/screenshots/api-grpc.png) | |
-| **gRPC** - choose GRPC, or type a `grpc://` or `grpcs://` URL: the services come from the server's reflection or from `.proto` files (no `protoc` needed), picking a method fills in an example message, and the message, the metadata, each answer and the status are listed as they come. Unary and server-streaming calls, with Cancel, the request's authentication and the host's client certificate | |
+| ![gRPC](docs/screenshots/api-grpc.png) | ![A response compared](docs/screenshots/api-compare.png) |
+| **gRPC** - choose GRPC, or type a `grpc://` or `grpcs://` URL: the services come from the server's reflection or from `.proto` files (no `protoc` needed), picking a method fills in an example message, and the message, the metadata, each answer and the status are listed as they come. Unary and server-streaming calls, with Cancel, the request's authentication and the host's client certificate | **Compare** (Ctrl+Alt+Shift+U) - a response beside the one before it or a saved example: status, headers and body, JSON field by field. **More → Copy as Code** writes the request as Java, JavaScript, Python or Go, beside Copy as curl |
 
 Collections are JSON files in the workspace; variables resolve through the
 collection, the active environment (vault secrets only when sending) and
@@ -868,7 +907,9 @@ any other activity's field - to see its value; a secret stays masked. A non-GET 
 | ![QR Code](docs/screenshots/devtools-qr.png) | ![Delimited Text](docs/screenshots/devtools-delimited.png) |
 | **QR Code** - a code for a text, a link, a Wi-Fi network, a contact, an email, an SMS, a phone number or a place, with error correction, module size and quiet zone; saved as PNG or SVG | **Delimited Text** - CSV, tab-separated or any one-character delimiter (detected, or chosen) as a table, with another delimiter, as a Markdown table or as JSON |
 | ![Format](docs/screenshots/devtools-format.png) | ![Utility toolbar](docs/screenshots/devtools-toolbar.png) |
-| **Format** - prettify or minify JSON, XML and SQL: indent of 2, 4 or a tab, SQL keywords upper, lower or as written; only white space changes, so key order and numbers stay | **Utility tabs** (2026-10-29) - every utility opens in its own tab under a toolbar row that names it and keeps the hard-right corner for an AI Assistant control; the activity's dashboard lists all twenty-two |
+| **Format** - prettify or minify JSON, XML and SQL: indent of 2, 4 or a tab, SQL keywords upper, lower or as written; only white space changes, so key order and numbers stay | **Utility tabs** (2026-10-29) - every utility opens in its own tab under a toolbar row that names it and keeps the hard-right corner for an AI Assistant control; the activity's dashboard lists all twenty-three |
+| ![Chains](docs/screenshots/devtools-chain.png) | |
+| **Chains** - the output of one tool into the next, such as Base64 to gzip to JSON: seventeen steps to order by dragging, each with the size it gave, and one that fails names itself. Saved under a name and found by Go to Anything; the input is never saved | |
 
 Also **TOML** and **XML** (check, format, convert) and **Firebase tokens**;
 keys typed into a utility are never saved. Each utility wears its own
@@ -896,6 +937,8 @@ empty, and Listening Ports' Kill asking before it acts.
 | **Proper node shapes** — the database is a cylinder, decisions are diamonds and the Outline carries a shape icon for every node | **Save to Project** — pick an open Editor project, keep `docs/diagrams`, name the file |
 | ![Edge properties](docs/screenshots/graphics-edge-properties.png) | ![Sequence](docs/screenshots/graphics-sequence.png) |
 | **Edge editing** — select an edge from the Outline to edit its label, arrow, route, dashed or dotted line, waypoints and deletion | **Sequence template** — Client, API and Database with labelled request and insert messages |
+| ![A Kubernetes namespace drawn](docs/screenshots/graphics-from-namespace.png) | |
+| **From Compose or a namespace** — Draw Diagram (Ctrl+Alt+D) in Containers, or Import → Compose File…: services with their images and ports, networks as frames, `depends_on`, ingresses and what each service leads to, as an architecture diagram to edit. Values of the environment are never drawn | |
 
 **Implemented (2026-10-20):** the activity shell, the dashboard and Recent
 list, the separate Image and Icon tabs, Convert to Icon and icon colour-key
@@ -935,6 +978,8 @@ Properties toggle that hides the settings column.
 | **Pinned notes** - right-click a note to pin it above the rest; source and preview share the pane and save a moment after typing stops | **Folders** — notes filed in folders and subfolders at any depth, each a real directory; drag a note by its grip to reorder it or onto a folder to move it in, a taken name gets ` 001`, folders stay collapsed across a restart, and search and Ctrl+P show the folder a note is in |
 | ![Dictation into an assistant](docs/screenshots/ai-dictation.png) | ![Scratchpad Font](docs/screenshots/scratchpad-font.png) |
 | **Dictate to any assistant** — the microphone beside Send runs the operating system's own speech recognition (offline); phrases are typed into the box, a stop keeps the phrase in flight, the session ends on its own after a set time, and nothing is sent until you press Send | **Scratchpad Font** - Settings → Appearance picks the built-in font a note is typed in: Fira Code Nerd Font Mono (the default), JetBrainsMono, BitstromWera or Ubuntu, each with the emoji and icon fonts behind it |
+| ![A note about an issue](docs/screenshots/scratchpad-links.png) | |
+| **What a note is about** - link a note to a connection, an issue or a saved query: the note shows it in its About row, and a tab on it lists the notes about it under **Notes**, where a new one is made (Ctrl+Alt+Shift+F5) | |
 
 ### Browser
 
@@ -944,6 +989,8 @@ Properties toggle that hides the settings column.
 | **Browser** — WebView2 pages in multi-row tabs, with favourites and saved logins in the sidebar: address bar with search fallback, back/forward/reload/home, per-page ad and tracker blocking, JavaScript switch, forced dark rendering, zoom, Inspect, Print; pages restored per workspace; Shift+click a terminal link to open it here (Windows). **Ctrl+T** and **Ctrl+N** open a new page and **Ctrl+Tab** / **Ctrl+Shift+Tab** turn the pages - also while a web page has the keyboard, as do the keys that turn the activities | |
 | ![Favourites](docs/screenshots/browser-favourites.png) | ![Passwords](docs/screenshots/browser-passwords.png) |
 | **Favourites** - a per-workspace tree with folders and a bar under the address bar, Chrome's click rules; the star adds the open page | **Passwords** - per-workspace logins; username, password, passkey and API key live in the vault, and Fill in Password is in the toolbar |
+| ![The requests of a page](docs/screenshots/browser-requests.png) | |
+| **Requests** (Ctrl+Alt+R) - what the page in front asks its servers for, from when the panel is opened: pick one to see its headers and body, and **Open in API Client** makes the same request there, its token in Auth. Kept in memory only, and forgotten when the panel closes | |
 
 ### Settings
 
@@ -989,6 +1036,102 @@ columns and panels are left out of the picture.
 | A maximized inner tab | Snip Work Pane |
 |---|---|
 | ![A maximized Editor tab](docs/screenshots/shell-maximized-tab.png) | ![Snip Work Pane: the tab in front alone](docs/screenshots/shell-snip-work-pane.png) |
+
+**Environment Health** on Home shows which connections of the active
+environment are up, slow or down, with the time each took. Check Now
+(Ctrl+Alt+Shift+L) signs in to each once; Repeat asks again every 1, 5 or
+15 minutes while Home is open, and leaves out what failed, so a wrong
+password never locks an account. A click opens the connection.
+
+**Runbooks** (Scratchpad) are notes with steps that run. Write
+` ```sql run on="Shop Postgres" ` (or `bash`, `http`, `restart`), or pick
+one from **Add Step**, and the preview gives the block a **Run** button and
+shows its result under it, with the time and how it went. Any other Markdown
+reader shows plain code. Steps run one at a time and only by hand
+(Ctrl+Alt+Shift+Enter runs the next one); one that can change something asks
+first with what will be sent, a protected environment or a read-only
+connection refuses it, and each write is in the audit log.
+
+![A runbook: steps with their results under them](docs/screenshots/scratchpad-runbook.png)
+
+**Scrolling by hand**: press and drag inside any page, list, table or open
+dropdown to scroll it, up and down or sideways, and turn the mouse wheel over
+a slider or a number field to change it.
+
+**Row Density** (Settings → Appearance, or Toggle Row Density, Ctrl+Alt+Q):
+Comfortable rows, or Compact ones that fit more of a table, a tree or a list
+in the same pane.
+
+![The same table in Compact rows](docs/screenshots/shell-compact.png)
+
+**Bring Your Work In**: in a new workspace, Home starts with a guide to what
+can be imported: a settings file, the hosts of an OpenSSH config, a database
+from its URL, Postman, Insomnia, Bruno and OpenAPI collections, an
+environment, AWS profiles, and the database connections of DBeaver (its
+`data-sources.json`; passwords are not in that file and are not imported).
+Nothing is looked for or read until you pick
+it. Hide it when you are done; Show the First-Run Guide in the palette brings
+it back. SSH hosts come in with their host name, user, port and identity
+file, never a password.
+
+![Home's first-run guide](docs/screenshots/home-guide.png)
+
+![Importing connections from DBeaver](docs/screenshots/home-dbeaver.png)
+
+**Undo a delete**: after you delete a connection, a note or an API request,
+folder or collection, the toast offers Undo for eight seconds (Ctrl+Alt+Z
+does the same) and the item goes back where it was. A removed connection's
+credentials are deleted from the vault only once that toast is gone, and so
+are the secrets a deleted API request, folder or collection had saved, unless
+another request still uses them.
+
+![A toast with Undo after a connection was deleted](docs/screenshots/undo-delete.png)
+
+**Incident Timeline** (Timeline on Home, Ctrl+Alt+Shift+I, or **Open
+Timeline Here** on a log record) puts a window of time on one line: the
+errors in the open logs, builds, commits, pod and container events, and your
+own writes from the audit log. What is on this computer shows at once;
+**Read Servers** asks the active environment's servers. Pick a moment on the
+strip, filter by source or by errors and warnings, and open an event in its
+tool. It is read-only and keeps nothing.
+
+![Incident Timeline: errors, a build, commits and container events of three hours](docs/screenshots/home-timeline.png)
+
+**Compare Environments** (Compare on Home, Ctrl+Alt+Shift+T) puts two
+environments side by side and lists what differs: variables, connections
+and, after Read Servers, the images that run, Redis keys and their types,
+and queues, topics and streams and how they are set up. Pairs are found by
+kind and name (`Shop DB dev` and `Shop DB (Production)`). A secret only says
+whether it is the same, and everything is read-only.
+
+![Compare Environments: what differs between Shop Dev and Shop Production](docs/screenshots/home-compare.png)
+
+**Notify When Long Work Is Done** (Settings → General): when a query, an
+export or another job of ten seconds or more ends while you are in another
+window, the taskbar button flashes and the bell lists what ended and how it
+went; a click there opens it. A long command in a terminal counts too, and a
+terminal or SSH tab that rings its bell does the same.
+
+**Presentation mode** (Ctrl+Alt+Shift+P) is for sharing the window: host
+names, user names and IP addresses in the tabs, headers, lists, cards,
+palette, toasts and status bar read as `host-1` and `user-1`, the same one
+for the same name, until it is turned off or the app closes. A mark in the
+title bar says it is on. What a terminal, a query result or a log shows is
+not masked.
+
+The **audit log** (Settings → Audit Log, Ctrl+Alt+Shift+A) keeps, on this
+computer, what the app changed on your servers: every write and
+destructive command of every activity with its time, connection,
+environment, target and outcome, and every one that a read-only profile or
+a protected environment refused. A statement is kept with its values
+replaced by `?`, and no record holds a value or a secret. Filter it by
+activity, connection, environment, outcome and time, export it as CSV or
+JSON lines, clear it, and choose how many months to keep (twelve unless
+you change it).
+
+| The audit log | Presentation mode |
+|---|---|
+| ![The audit log: records, filters and one record's detail](docs/screenshots/settings-audit.png) | ![Presentation mode: masked tabs, rows and header](docs/screenshots/shell-presentation.png) |
 
 **Appearance** offers 29 colour schemes, each checked for readable
 contrast: HyperStack Dark and Light, Ayu, Catppuccin (Mocha, Macchiato,

@@ -499,6 +499,17 @@ impl Colours for TreeHighlighter {
         Some(fold::longest(all))
     }
 
+    fn tests(&mut self, buf: &Buffer) -> Vec<crate::TestMark> {
+        if buf.rope().len_bytes() > MAX_TREE_BYTES {
+            return Vec::new();
+        }
+        self.sync(buf);
+        let token = SOURCES[self.index].token;
+        self.layers.first().map_or_else(Vec::new, |l| {
+            crate::tests_in::find(token, l.tree.root_node(), &self.text)
+        })
+    }
+
     #[cfg(test)]
     fn parsing(&self) -> bool {
         self.job.is_some()
@@ -876,6 +887,77 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn tests_of(name: &str, text: &str) -> Vec<(usize, String, bool)> {
+        let buf = Buffer::from_text(text);
+        let mut h = highlighter(name);
+        settled(&mut h, &buf, 0);
+        let found = h.tests(&buf).into_iter();
+        found.map(|t| (t.line, t.name, t.group)).collect()
+    }
+
+    #[test]
+    fn tests_are_found_in_rust() {
+        let text = "\
+fn helper() {}
+#[test]
+/// About it.
+#[should_panic(expected = \"x\")]
+fn top() { #[test] fn inner() {} }
+#[testing] fn no() {}
+#[test] const X: u8 = 1;
+fn after() {}
+#[cfg(test)]
+mod tests {
+    #[tokio::test(flavor = \"multi_thread\")]
+    async fn waits() {}
+    mod deep { #[test] fn down() {} }
+    mod empty { fn x() {} }
+}
+mod elsewhere;
+";
+        let on = |line, name: &str, group| (line, name.to_string(), group);
+        assert_eq!(
+            tests_of("a.rs", text),
+            [
+                on(4, "top", false),
+                on(9, "tests", true),
+                on(11, "tests::waits", false),
+                on(12, "tests::deep", true),
+                on(12, "tests::deep::down", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn tests_are_found_in_java() {
+        let text = "\
+package com.shop;
+import org.junit.jupiter.api.*;
+class CartTest {
+    @Test
+    @DisplayName(\"adds\")
+    void adds() {}
+    @org.junit.jupiter.params.ParameterizedTest void many(int n) {}
+    @BeforeEach void setUp() {}
+    void helper() {}
+    @Nested class WhenEmpty { @RepeatedTest(3) void stays() {} }
+}
+class Helper { void x() {} }
+";
+        let on = |line, name: &str, group| (line, name.to_string(), group);
+        assert_eq!(
+            tests_of("CartTest.java", text),
+            [
+                on(2, "com.shop.CartTest", true),
+                on(5, "com.shop.CartTest#adds", false),
+                on(6, "com.shop.CartTest#many", false),
+                on(9, "com.shop.CartTest$WhenEmpty", true),
+                on(9, "com.shop.CartTest$WhenEmpty#stays", false),
+            ]
+        );
+        assert!(tests_of("a.py", "def test_x(): pass\n").is_empty());
     }
 
     /// A name no one has mapped would go uncoloured without a word.

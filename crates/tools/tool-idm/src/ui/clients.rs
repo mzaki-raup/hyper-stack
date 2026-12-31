@@ -510,7 +510,7 @@ impl ClientsView {
                     theme,
                     columns: &cols,
                     rows: &rows,
-                    row_height: hs_ui::table::ROW_HEIGHT,
+                    row_height: hs_ui::table::row_height(),
                     show_filter: false,
                     copy_row_label: &cx.t("table-copy-row"),
                     built_in_menu: true,
@@ -970,7 +970,7 @@ impl ClientsView {
         let Some(m) = self.sa_roles.ready().cloned() else {
             return;
         };
-        if let Some(req) = mapping_rows(ui, cx, &who, &user.username, &m, None, &may) {
+        if let Some(req) = mapping_rows(ui, cx, &who, &user.username, &m, None, &may, None) {
             cx.out.writes.push(retarget(req));
             self.sa_roles = Load::Idle;
         }

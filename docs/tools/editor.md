@@ -1022,6 +1022,8 @@ also reaches the text.
 | Alt+Shift+F9 | edit the debug configurations (§12) | Ctrl+Alt+Shift+F9 |
 | Ctrl+Alt+= · Ctrl+Alt+- | expand · collapse the whole project tree (§16) | the same |
 | Alt+1 · Alt+0 · Alt+7 · Alt+8 | Project · Commit · Structure · Maven/Gradle | — |
+| Ctrl+Shift+F10 · Ctrl+Alt+Shift+T · Ctrl+Shift+F9 | run the test at the cursor · the file's tests · the last tests again (§18.10) | — |
+| Alt+4 | Tests (§18.10) | — |
 | Alt+5 · Alt+6 · Alt+F12 | Debug · Problems · Terminal | Ctrl+Shift+D · Ctrl+Shift+J · Ctrl+` |
 | Shift+Escape | hide the side tool window | — |
 
@@ -1386,6 +1388,48 @@ itself.
   only, and the other languages found below have no run configurations
   - Flutter has none anywhere yet.
 
+### 18.10 Running a test (FEAT-0254)
+
+Rust and Java first. The tests of a file are found in its syntax tree
+(§4.4), so they are there before a language server is, and in a file with
+errors: in Rust a function under `#[test]` or an attribute whose last name
+is `test` (`#[tokio::test]`), in Java a method under `@Test`,
+`@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or `@TestTemplate`.
+A module or class with a test in it is a group.
+
+- **The mark:** each test and each group has a mark in the gutter, in the
+  slot of the implementations arrow (which it replaces on that line). A
+  click runs it. After a run a test's mark says how it went: a tick or a
+  cross.
+- **Commands:** Run Test at Cursor (`editor.run_test`, Ctrl+Shift+F10), Run
+  Tests in File (`editor.run_file_tests`, Ctrl+Alt+Shift+T), Run Last
+  Tests Again (`editor.rerun_tests`, Ctrl+Shift+F9) and the Tests panel
+  (`editor.tests`, Alt+4; it has a button in the stripe). Unsaved files are
+  asked about first, as for Run.
+- **Rust:** `cargo test` in the package the file is in, for the target the
+  file belongs to (`--lib`, `--bins`, `--test live` …), with the test's whole
+  path and `--exact`; a group is the path with its colons. A module moved
+  with `#[path]` is looked for where its file says, and not found.
+- **Java:** Maven `test -Dtest=Class#method`, for a module with `-pl <module>
+  -am`; Gradle `:module:cleanTest :module:test --tests Class.method`. With the
+  wrapper or command of §14, from the build's root. The build has to be the
+  open folder or one below it (§18.9).
+- The project's build profiles and environment (§14) apply; its goal,
+  arguments and Skip Tests do not.
+- **The result is what the runner reports:** for Cargo the lines it prints
+  (its JSON is not in the stable toolchain), for Maven and Gradle the JUnit
+  XML files written since the run began. A run that ends without one test -
+  it did not compile, or there is none of that name - says so and shows the
+  output.
+- **The panel:** the tests by module or class, those that failed first, with
+  the time where the runner gives it; beside them what the picked test wrote,
+  or all of the output. A click on a failed test goes to the line it failed
+  on: Rust's panic, or the first line of the stack trace in the test's own
+  class.
+- A run is a job: it has Stop, in the panel and in the Jobs list, which ends
+  the whole process tree. A new run ends the one before. It is a process of
+  its own, not a shell of the terminal, and keeps the last 20,000 lines.
+
 ## Addendum (2026-12-02): large files and the terminal panel leave the UI thread (BUG-0085, BUG-0096)
 
 - **A file of 1 MiB or more is read on the blocking pool** - opened,
@@ -1561,3 +1605,45 @@ happened, and three cases took text no cursor asked for:
 The ranges are joined in one walk of the cursors and the cursors placed
 in one walk of the ranges, so the cost still grows with the number of
 cursors, as BUG-0132 left it.
+
+## Addendum (2026-12-29): what may not hold the window (BUG-0214, BUG-0220)
+
+- Each language server has one thread that writes to it. A document's text
+  waits there, and a newer one takes its place: a server that does not read
+  holds nothing but itself.
+- A rename's edits to files that are not open are written off the UI thread,
+  one rename after the other; a file that could not be written is named in a
+  toast.
+- The length of the longest line is kept through an edit, and counted again
+  only when the longest line itself got shorter.
+- What a debugged program prints is taken into the console, and cut to its
+  limit, also while another tab is in front.
+
+## Addendum (2026-12-31): Local History (FEAT-0253)
+
+Earlier versions of a file, kept on save, without Git. **Local History** is
+in the palette (`editor.local_history`, Ctrl+Alt+Shift+5) and in a file's
+menu in the project tree. It takes the editor's place, as the repository
+history does: the versions at the left, newest first, and beside them what
+changed from the picked one to the text now, side by side or inline.
+
+- **What is kept:** the text each save writes, and before the first of them
+  (or when something else has changed the file since) what was on disk. A
+  save that changes nothing keeps nothing.
+- **Restore** puts the version's text into the open document as one undo
+  step. The file on disk is as it was until it is saved.
+- **Where:** `HyperStackData/local-history/`, a folder per file named by a
+  hash of its path; nothing is written beside the file.
+- **Not encrypted, and what is left out for it:** a version is a plain copy,
+  so these are never kept: `.env` files, private keys and key stores, files
+  that hold credentials by their name (`.npmrc`, `.pgpass`, `.netrc`,
+  `credentials` …), a text with a private key in it, and a text with a value
+  of the vault in it. The pane says so for such a file. A password written
+  straight into another file is copied with it, as Git would.
+- **Caps:** 30 days and 200 MB for all files together, the oldest going
+  first (Settings → Editor → Local History, where it is also turned off). A
+  file over 5 MB is not kept.
+- **Clear History** removes one file's versions, after a question; turning
+  the setting off keeps what is there until it is cleared or too old.
+- Reading, writing and comparing are off the UI thread. A version that could
+  not be written does not fail the save: the pane says it the next time.

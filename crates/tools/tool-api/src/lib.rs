@@ -9,9 +9,12 @@
 pub mod assertions;
 pub mod assist;
 pub mod client;
+pub mod codegen;
+mod compare_tab;
 pub mod cookies;
 mod cookies_tab;
 pub mod env_export;
+pub mod from_page;
 mod gql_tab;
 pub mod graphql;
 pub mod grpc;
@@ -25,6 +28,7 @@ pub mod model;
 pub mod openapi_export;
 pub(crate) mod plan;
 pub mod postman;
+pub mod runbook;
 pub mod runner;
 mod runner_tab;
 pub mod script;
@@ -33,6 +37,7 @@ pub mod send;
 mod sse;
 pub mod tls;
 mod ui;
+mod undo;
 pub mod ws;
 mod ws_tab;
 
@@ -43,8 +48,9 @@ use std::sync::Arc;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, Action, CommandDescriptor, DragItem, OpenRequest, Printable, SavedItem, SavedReader,
-    Speakable, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, CommandDescriptor, DragItem, HTTP_REQUEST_MIME, OpenRequest, Printable, SavedItem,
+    SavedReader, Speakable, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor,
+    ToolFactory,
 };
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
@@ -123,6 +129,8 @@ struct State {
     draft: Option<Request>,
     req_tab: usize,
     resp_tab: usize,
+    /// The language a request was last copied as.
+    code_lang: codegen::Lang,
     /// What this tab shows: a request (the default), a package library
     /// editor, or a collection's management page.
     mode: TabMode,
@@ -297,6 +305,9 @@ pub struct ApiTool {
     pub(crate) new_collection: Option<String>,
     pub(crate) show_history: bool,
     pub(crate) sent_title: String,
+    /// The request came from a page (FEAT-0257): until it is saved it is
+    /// written nowhere, not in the tab's state and not in History.
+    from_page: bool,
     /// The value of every vault secret the request in flight refers to,
     /// taken when it was sent: History keeps its URL without them
     /// (BUG-0184).
@@ -304,6 +315,7 @@ pub struct ApiTool {
     /// Text to copy on the next frame (commands have no `egui::Context`).
     pub(crate) copy_pending: Option<String>,
     /// A toast raised by a UI helper that had no `ToolContext`.
+    pub(crate) answers: compare_tab::Answers,
     pub(crate) copy_pending_toast: Option<(ToastLevel, String)>,
     pub(crate) assistant: hs_ui::ai_assistant::AssistantPanel,
     /// What the assistant's context was last built from, so the (long)
@@ -417,8 +429,10 @@ impl ApiTool {
             new_collection: None,
             show_history: false,
             sent_title: String::new(),
+            from_page: false,
             sent_secrets: Vec::new(),
             copy_pending: None,
+            answers: Default::default(),
             copy_pending_toast: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             assistant_key: None,
@@ -512,6 +526,7 @@ impl ApiTool {
             self.body_view.set_text_pretty(&r.body.text, r.body.kind);
             self.request = r;
             self.last = None;
+            self.answers = Default::default();
             self.ws = Default::default();
         }
     }
@@ -570,13 +585,20 @@ impl ApiTool {
         self.collections.first().map(|c| (c.id.clone(), None))
     }
 
+    /// Whether what is edited here may not be written to disk.
+    fn unkept(&self) -> bool {
+        self.from_page && self.state.request_id.is_none()
+    }
+
     pub(crate) fn new_request(&mut self) {
         self.state.collection = None;
         self.state.request_id = None;
+        self.from_page = false;
         self.saved = None;
         self.request = Request::default();
         self.body_view.set_text("", BodyKind::None);
         self.last = None;
+        self.answers = Default::default();
         self.ws = Default::default();
     }
 
@@ -655,6 +677,8 @@ impl ApiTool {
         let dir = self.collections_dir();
         for (i, c) in self.collections.iter_mut().enumerate() {
             c.order = i as i32;
+            // Only the place changed: secrets a file has from before stay as
+            // they are until the collection itself is saved.
             if let Err(e) = c.save(&dir) {
                 cx.toast(hs_core::tool::ToastLevel::Error, e.to_string());
                 return;
@@ -663,14 +687,31 @@ impl ApiTool {
         self.announce(cx);
     }
 
-    pub(crate) fn save_collection(&self, id: &str, cx: &mut ToolContext) {
-        if let Some(c) = self.collections.iter().find(|c| c.id == id)
-            && let Err(e) = c.save(&self.collections_dir())
-        {
-            cx.toast(ToastLevel::Error, e.to_string());
-            return;
+    /// Write a collection, its typed secrets moved to the vault first
+    /// (BUG-0205). `false` when it was not written; the reason is a toast.
+    pub(crate) fn save_collection(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        let dir = self.collections_dir();
+        if let Some(c) = self.collections.iter_mut().find(|c| c.id == id) {
+            match c.seal(&dir, cx.services.secrets.as_ref()) {
+                Ok(0) => {}
+                Ok(n) => cx.toast(
+                    ToastLevel::Info,
+                    cx.services
+                        .i18n
+                        .t_args("api-secrets-sealed", &[("n", &n.to_string())]),
+                ),
+                Err(e) => {
+                    cx.toast(ToastLevel::Error, seal_error(cx.services, &e));
+                    return false;
+                }
+            }
+            if let Err(e) = c.save(&dir) {
+                cx.toast(ToastLevel::Error, e.to_string());
+                return false;
+            }
         }
         self.announce(cx);
+        true
     }
 
     /// Say that the collections on disk changed, so every other API tab
@@ -698,8 +739,18 @@ impl ApiTool {
                 {
                     *slot = req.clone();
                 }
-                self.save_collection(&cid, cx);
-                self.saved = Some(req);
+                if !self.save_collection(&cid, cx) {
+                    return;
+                }
+                // As it was written: a typed secret is a reference now.
+                let written = self
+                    .collections
+                    .iter()
+                    .find(|c| c.id == cid)
+                    .and_then(|c| c.find(&rid))
+                    .map(|(r, _)| r.clone());
+                self.request = written.unwrap_or(req);
+                self.saved = Some(self.request.clone());
                 cx.toast(ToastLevel::Success, cx.services.t("api-saved"));
             }
             _ => {
@@ -726,6 +777,19 @@ impl ApiTool {
     ) {
         self.request.body.text = self.body_view.text();
         let mut req = self.request.clone();
+        let label = format!("API: {name}");
+        let sealed = match req.auth.typed_secrets().is_empty() {
+            true => Ok(()),
+            false => req.auth.seal(
+                &label,
+                cx.services.secrets.as_ref(),
+                &mut Default::default(),
+            ),
+        };
+        if let Err(e) = sealed {
+            cx.toast(ToastLevel::Error, seal_error(cx.services, &e));
+            return;
+        }
         req.id = hs_core::new_id();
         req.name = name.to_string();
         let id = req.id.clone();
@@ -991,6 +1055,32 @@ impl ApiTool {
         self.copy_pending_toast = Some((toast.0, s.t(toast.1)));
     }
 
+    /// Copy the open request as a curl command, or as code.
+    fn copy_request(&mut self, cx: &mut ToolContext, lang: Option<codegen::Lang>) {
+        let s = cx.services;
+        let mut scopes = self.scopes(s);
+        // A WebSocket or gRPC call is not a request these can send.
+        if lang.is_some() && (self.is_ws(s, &scopes) || self.is_grpc(s, &scopes)) {
+            cx.toast(ToastLevel::Info, s.t("api-code-http-only"));
+            return;
+        }
+        let (mut logs, mut err) = (Vec::new(), None);
+        match self.prepare(s, &mut scopes, &mut logs, &mut err) {
+            Ok((p, _)) => {
+                let (code, said) = match lang {
+                    Some(l) => (
+                        codegen::generate(l, &p),
+                        s.i18n.t_args("api-code-copied", &[("lang", l.name())]),
+                    ),
+                    None => (send::as_curl(&p), s.t("api-curl-copied")),
+                };
+                cx.toast(ToastLevel::Success, said);
+                self.copy_pending = Some(code);
+            }
+            Err(e) => cx.toast(ToastLevel::Error, e),
+        }
+    }
+
     /// Write an export off the UI thread; `poll` reports the outcome.
     fn write_export(
         &mut self,
@@ -1106,7 +1196,11 @@ impl ApiTool {
             plan.collection
                 .map(|c| serde_json::to_string(c).unwrap_or_default()),
         );
-        let sent_secrets = plan::secret_values_in(s, written, &scopes);
+        let mut sent_secrets = plan::secret_values_in(s, written, &scopes);
+        for typed in plan.effective_auth().typed_secrets() {
+            sent_secrets.push(send::urlencode(&typed));
+            sent_secrets.push(typed);
+        }
         self.sent_secrets = sent_secrets;
         self.apply_changes(s, &pre_changes, cx);
         self.sent_title = format!("{} {}", prepared.method, prepared.url);
@@ -1363,7 +1457,9 @@ impl ApiTool {
             self.pending = None;
             let changes = outcome.changes.clone();
             self.apply_changes(cx.services, &changes, cx);
-            if let Ok(ex) = &outcome.exchange {
+            if let Ok(ex) = &outcome.exchange
+                && !self.unkept()
+            {
                 let entry = HistoryEntry {
                     at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                     method: self.request.method.clone(),
@@ -1381,7 +1477,8 @@ impl ApiTool {
                         r.body.text = self.body_view.text();
                         r
                     },
-                };
+                }
+                .without_typed();
                 // The list here has the entry at once; the file is read
                 // and written back on the blocking pool (BUG-0128).
                 let path = self.api_dir.join("history.jsonl");
@@ -1396,6 +1493,9 @@ impl ApiTool {
             }
             if let Some(shown) = outcome.shown.take() {
                 self.resp_view.set(shown);
+            }
+            if let Ok(ex) = &outcome.exchange {
+                self.answers.add(cx.services, ex);
             }
             self.last = Some(outcome);
         }
@@ -1798,7 +1898,21 @@ impl Tool for ApiTool {
                 None,
             ),
             c("api.curl", "API: Import curl Command…", None),
+            c(
+                "api.compare_response",
+                "API: Compare Response",
+                Some("api.compare_response"),
+            ),
             c("api.copy_curl", "API: Copy as curl", None),
+            c("api.copy_java", "API: Copy as Java", None),
+            c("api.copy_javascript", "API: Copy as JavaScript", None),
+            c("api.copy_python", "API: Copy as Python", None),
+            c("api.copy_go", "API: Copy as Go", None),
+            c(
+                "api.copy_code",
+                "API: Copy as Code Again",
+                Some("api.copy_code"),
+            ),
             c(
                 "api.run_collection",
                 "API: Run Collection",
@@ -1826,6 +1940,10 @@ impl Tool for ApiTool {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        if let Some(token) = id.strip_prefix("api.undo:") {
+            ui::undo_delete(self, token, cx);
+            return true;
+        }
         match id {
             "api.send" => {
                 self.request_send(cx);
@@ -1960,22 +2078,29 @@ impl Tool for ApiTool {
                 true
             }
             "api.copy_curl" => {
-                let mut scopes = self.scopes(cx.services);
-                let mut logs = Vec::new();
-                let mut err = None;
-                match self.prepare(cx.services, &mut scopes, &mut logs, &mut err) {
-                    Ok((p, _)) => {
-                        cx.actions.push(Action::Toast {
-                            level: ToastLevel::Success,
-                            text: cx.services.t("api-curl-copied"),
-                        });
-                        self.copy_pending = Some(send::as_curl(&p));
-                    }
-                    Err(e) => cx.toast(ToastLevel::Error, e),
+                self.copy_request(cx, None);
+                true
+            }
+            "api.compare_response" => {
+                if self.last.is_some() {
+                    self.state.resp_tab = ui::COMPARE_TAB;
+                } else {
+                    cx.toast(ToastLevel::Info, cx.services.t("api-response-empty"));
                 }
                 true
             }
-            _ => false,
+            "api.copy_code" => {
+                self.copy_request(cx, Some(self.state.code_lang));
+                true
+            }
+            id => match codegen::Lang::ALL.into_iter().find(|l| l.command() == id) {
+                Some(lang) => {
+                    self.state.code_lang = lang;
+                    self.copy_request(cx, Some(lang));
+                    true
+                }
+                None => false,
+            },
         }
     }
 
@@ -2084,6 +2209,26 @@ impl Tool for ApiTool {
                 }
                 false
             }
+            OpenRequest::Text { mime, body } if mime == HTTP_REQUEST_MIME => {
+                let Ok(r) = serde_json::from_str(&body) else {
+                    return false;
+                };
+                let p = from_page::read(r);
+                self.state.mode = TabMode::Request;
+                self.new_request();
+                self.from_page = true;
+                self.request = p.request;
+                self.body_view.set_text(&p.body, self.request.body.kind);
+                let s = cx.services;
+                if p.left_out.is_empty() {
+                    cx.toast(ToastLevel::Info, s.t("api-from-page"));
+                } else {
+                    let names = p.left_out.join(", ");
+                    let text = s.i18n.t_args("api-from-page-less", &[("names", &names)]);
+                    cx.toast(ToastLevel::Info, text);
+                }
+                true
+            }
             OpenRequest::Text { body, .. } => {
                 if let Some((m, u, h, b)) = send::parse_curl(&body) {
                     self.new_request();
@@ -2154,6 +2299,7 @@ impl Tool for ApiTool {
             draft: None,
             req_tab: self.state.req_tab,
             resp_tab: self.state.resp_tab,
+            code_lang: self.state.code_lang,
             mode: TabMode::Request,
             mock_port: None,
         };
@@ -2162,9 +2308,12 @@ impl Tool for ApiTool {
 
     fn save_state(&self) -> serde_json::Value {
         let mut st = self.state.clone();
-        if st.request_id.is_none() {
+        if self.unkept() {
+            st.draft = None;
+        } else if st.request_id.is_none() {
             let mut d = self.request.clone();
             d.body.text = self.body_view.text();
+            d.auth = d.auth.without_typed();
             st.draft = Some(d);
         }
         serde_json::to_value(st).unwrap_or(serde_json::Value::Null)
@@ -2292,6 +2441,14 @@ fn _assert_types(_: Body) {}
 pub(crate) fn unique_name(base: &str, existing: impl Iterator<Item = String>) -> String {
     let taken: Vec<String> = existing.collect();
     model::free_name(base.trim(), &taken)
+}
+
+/// Why a secret typed into Auth could not be kept (BUG-0205).
+fn seal_error(s: &Services, e: &hs_core::secrets::SecretError) -> String {
+    match e {
+        hs_core::secrets::SecretError::Locked => s.t("api-secrets-locked"),
+        e => e.to_string(),
+    }
 }
 
 /// What a package library wears in the sidebar and on its tab (CR-0048):

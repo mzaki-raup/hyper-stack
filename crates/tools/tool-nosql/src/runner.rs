@@ -142,7 +142,7 @@ pub enum Cmd {
 #[derive(Debug, Clone, Default)]
 pub struct Console {
     pub running: bool,
-    pub docs: Vec<Document>,
+    pub docs: Arc<Vec<Document>>,
     pub summary: Option<FindSummary>,
     pub error: Option<String>,
     /// Bumped when a run ends, so the grid resets and History records it.
@@ -191,7 +191,7 @@ pub struct Shared {
     pub databases: Load<Vec<String>>,
     /// Containers per database, filled as the tree opens.
     pub containers: HashMap<String, Load<Vec<ContainerInfo>>>,
-    pub docs: Vec<Document>,
+    pub docs: Arc<Vec<Document>>,
     pub summary: Option<FindSummary>,
     pub finding: bool,
     /// An exact count the user asked for.
@@ -236,6 +236,9 @@ pub struct Shared {
     /// Bumped when `docs` is replaced, so the view resets its selection.
     pub run_id: u64,
     pub busy: bool,
+    /// The tab's guard as it is now, set on every frame: a write that waited
+    /// in the queue is asked about again when its turn comes (BUG-0212).
+    pub read_only: bool,
 }
 
 impl Shared {
@@ -256,6 +259,7 @@ pub fn spawn(
     runtime: &hs_core::runtime::AppRuntime,
     open: impl std::future::Future<Output = Result<Box<dyn DocStore>, String>> + Send + 'static,
     shared: Arc<Mutex<Shared>>,
+    audit: hs_core::audit::Scope,
 ) -> (mpsc::Sender<Cmd>, Cancel) {
     let (tx, mut rx) = mpsc::channel::<Cmd>(16);
     let (cancel_tx, cancel_rx) = watch::channel(0_u64);
@@ -284,7 +288,11 @@ pub fn spawn(
         while let Some(cmd) = rx.recv().await {
             let mut cancel = cancel_rx.clone();
             cancel.mark_unchanged();
-            serve(cmd, store.as_mut(), &shared, &mut cancel).await;
+            if refused(&cmd, &shared, &audit) {
+                waker.request_repaint();
+                continue;
+            }
+            serve(cmd, store.as_mut(), &shared, &mut cancel, &audit).await;
             shared.lock().busy = false;
             waker.request_repaint();
         }
@@ -331,19 +339,134 @@ pub(crate) async fn cancellable<T>(
     }
 }
 
+/// A write as the audit log keeps it: the document's id and field names,
+/// never a value.
+pub(crate) struct Write {
+    pub verb: &'static str,
+    pub target: String,
+    pub detail: String,
+}
+
+/// What `cmd` writes; `None` for a read, and for a statement, which is
+/// recorded as one.
+pub(crate) fn written(cmd: &Cmd) -> Option<Write> {
+    let one = |verb, c: &ContainerRef, id: &str, detail: String| {
+        let target = if id.is_empty() {
+            c.display()
+        } else {
+            format!("{}/{id}", c.display())
+        };
+        Some(Write {
+            verb,
+            target,
+            detail,
+        })
+    };
+    let names = |d: &Document| {
+        d.json
+            .as_object()
+            .map(|m| m.keys().cloned().collect::<Vec<_>>().join(", "))
+            .unwrap_or_default()
+    };
+    match cmd {
+        Cmd::Save {
+            container,
+            doc,
+            mode,
+        } => {
+            let verb = if *mode == PutMode::Insert {
+                "insert"
+            } else {
+                "update"
+            };
+            one(verb, container, &doc.id, names(doc))
+        }
+        Cmd::Plan {
+            container,
+            original,
+            edited,
+        } => {
+            let verb = if original.is_some() {
+                "update"
+            } else {
+                "insert"
+            };
+            one(verb, container, &edited.id, names(edited))
+        }
+        Cmd::Delete { container, doc } | Cmd::PlanDelete { container, doc } => {
+            one("delete", container, &doc.id, String::new())
+        }
+        Cmd::DeleteMany {
+            container,
+            filter,
+            dry_run: false,
+        } => one(
+            "delete many",
+            container,
+            "",
+            hs_core::audit::field_names(filter),
+        ),
+        Cmd::CreateIndex { container, .. } => one("create index", container, "", String::new()),
+        Cmd::DropIndex {
+            container, name, ..
+        } => one("drop index", container, name, String::new()),
+        Cmd::Couch(c) => c.written(),
+        _ => None,
+    }
+}
+
+/// Refuse a write while the tab is read-only, and say so where its answer
+/// would have been. A statement is refused by the store that takes it.
+fn refused(cmd: &Cmd, shared: &Arc<Mutex<Shared>>, audit: &hs_core::audit::Scope) -> bool {
+    use crate::couch_run::CouchCmd;
+    const WHY: &str = "this connection is read-only";
+    let mut sh = shared.lock();
+    let Some(w) = written(cmd).filter(|_| sh.read_only) else {
+        return false;
+    };
+    audit.refused(w.verb, &w.target, &w.detail, WHY);
+    sh.busy = false;
+    match cmd {
+        Cmd::CreateIndex { .. } => sh.index_error = Some(WHY.into()),
+        Cmd::Couch(CouchCmd::Replicate(_)) => sh.couch.start_error = Some(WHY.into()),
+        Cmd::Couch(CouchCmd::SaveDesign { .. }) => sh.couch.save_error = Some(WHY.into()),
+        _ => sh.fail(w.verb, &Error::msg(WHY)),
+    }
+    true
+}
+
+/// A command's write, waiting for its answer.
+pub(crate) struct Noted<'a> {
+    audit: &'a hs_core::audit::Scope,
+    what: Option<Write>,
+}
+
+impl Noted<'_> {
+    pub fn done<T>(&self, r: &std::result::Result<T, Error>) {
+        if let Some(w) = &self.what {
+            self.audit.done(w.verb, &w.target, &w.detail, r);
+        }
+    }
+}
+
 async fn serve(
     cmd: Cmd,
     store: &mut dyn DocStore,
     shared: &Arc<Mutex<Shared>>,
     cancel: &mut watch::Receiver<u64>,
+    audit: &hs_core::audit::Scope,
 ) {
+    let noted = Noted {
+        audit,
+        what: written(&cmd),
+    };
     let large = |e: &Error| e.code.as_deref() == Some(crate::dynamo::LARGE_SCAN);
     match cmd {
         Cmd::AgreeToScan { container } => store.agree_to_scan(&container),
         Cmd::Databases => load_databases(store, shared).await,
         Cmd::Couch(cmd) => {
             if let Some(couch) = store.as_couch() {
-                crate::couch_run::serve(cmd, couch, shared, cancel).await;
+                crate::couch_run::serve(cmd, couch, shared, cancel, &noted).await;
             }
         }
         Cmd::Containers { database } => {
@@ -370,7 +493,7 @@ async fn serve(
             sh.run_id += 1;
             match r {
                 Ok((docs, summary)) => {
-                    sh.docs = docs;
+                    sh.docs = Arc::new(docs);
                     sh.summary = Some(summary);
                     sh.find_error = None;
                 }
@@ -388,7 +511,7 @@ async fn serve(
                 }
                 // Said in the pane, as its error state, not as a toast.
                 Err(e) => {
-                    sh.docs.clear();
+                    sh.docs = Default::default();
                     sh.summary = None;
                     sh.find_error = Some(e.to_string());
                 }
@@ -421,7 +544,9 @@ async fn serve(
             mode,
         } => {
             let inserting = mode == PutMode::Insert;
-            match store.put(&container, &doc, mode).await {
+            let r = store.put(&container, &doc, mode).await;
+            noted.done(&r);
+            match r {
                 Ok(saved) => {
                     let mut sh = shared.lock();
                     sh.say(
@@ -433,37 +558,46 @@ async fn serve(
                         },
                     );
                     // Keep the list in step with what was written.
-                    if let Some(slot) = sh.docs.iter_mut().find(|d| d.id == saved.id) {
+                    let docs = Arc::make_mut(&mut sh.docs);
+                    if let Some(slot) = docs.iter_mut().find(|d| d.id == saved.id) {
                         *slot = saved;
                     } else {
-                        sh.docs.insert(0, saved);
+                        docs.insert(0, saved);
                     }
                 }
                 Err(e) => shared.lock().fail("save", &e),
             }
         }
-        Cmd::Delete { container, doc } => match store.delete(&container, &doc).await {
-            Ok(()) => {
-                let mut sh = shared.lock();
-                sh.docs.retain(|d| d.id != doc.id);
-                sh.say(true, format!("{} deleted", doc.id));
+        Cmd::Delete { container, doc } => {
+            let r = store.delete(&container, &doc).await;
+            noted.done(&r);
+            match r {
+                Ok(()) => {
+                    let mut sh = shared.lock();
+                    Arc::make_mut(&mut sh.docs).retain(|d| d.id != doc.id);
+                    sh.say(true, format!("{} deleted", doc.id));
+                }
+                Err(e) => shared.lock().fail("delete", &e),
             }
-            Err(e) => shared.lock().fail("delete", &e),
-        },
+        }
         Cmd::DeleteMany {
             container,
             filter,
             dry_run,
-        } => match store.delete_many(&container, &filter, dry_run).await {
-            Ok(summary) => {
-                let mut sh = shared.lock();
-                if !summary.dry_run {
-                    sh.say(true, format!("{} deleted", summary.changed));
+        } => {
+            let r = store.delete_many(&container, &filter, dry_run).await;
+            noted.done(&r);
+            match r {
+                Ok(summary) => {
+                    let mut sh = shared.lock();
+                    if !summary.dry_run {
+                        sh.say(true, format!("{} deleted", summary.changed));
+                    }
+                    sh.bulk = Some(summary);
                 }
-                sh.bulk = Some(summary);
+                Err(e) => shared.lock().fail("delete", &e),
             }
-            Err(e) => shared.lock().fail("delete", &e),
-        },
+        }
         Cmd::Indexes { container } => {
             {
                 let mut sh = shared.lock();
@@ -483,6 +617,7 @@ async fn serve(
         Cmd::CreateIndex { container, spec } => {
             shared.lock().index_busy = true;
             let r = store.create_index(&container, &spec).await;
+            noted.done(&r);
             let mut sh = shared.lock();
             sh.index_busy = false;
             match r {
@@ -500,6 +635,7 @@ async fn serve(
             handle,
         } => {
             let r = store.drop_index(&container, &handle).await;
+            noted.done(&r);
             let mut sh = shared.lock();
             match r {
                 Ok(()) => {
@@ -527,11 +663,11 @@ async fn serve(
                         more: false,
                         ..Default::default()
                     });
-                    sh.docs = docs;
+                    sh.docs = Arc::new(docs);
                 }
                 Err(e) if is_cancel(&e) => {}
                 Err(e) => {
-                    sh.docs.clear();
+                    sh.docs = Default::default();
                     sh.fail("aggregate", &e);
                 }
             }
@@ -603,6 +739,10 @@ async fn serve(
             } else {
                 run.await
             };
+            if !read {
+                let c = crate::cassandra::console::classify(&statement);
+                audit.statement(&statement, true, &c.target.unwrap_or_default(), &r);
+            }
             let mut sh = shared.lock();
             let c = &mut sh.console;
             c.running = false;
@@ -610,14 +750,14 @@ async fn serve(
             match r {
                 Ok((docs, summary)) => {
                     c.last = Some((statement, docs.len(), true));
-                    c.docs = docs;
+                    c.docs = Arc::new(docs);
                     c.summary = Some(summary);
                     c.error = None;
                 }
                 Err(e) if is_cancel(&e) => {}
                 Err(e) => {
                     c.last = Some((statement, 0, false));
-                    c.docs.clear();
+                    c.docs = Default::default();
                     c.summary = None;
                     c.error = Some(e.to_string());
                 }
@@ -632,21 +772,25 @@ async fn serve(
             container,
             statement,
             what,
-        } => match store.run_reviewed(&container, &statement).await {
-            Ok(()) => {
-                let mut sh = shared.lock();
-                sh.last_write = Some(what);
-                sh.written += 1;
+        } => {
+            let r = store.run_reviewed(&container, &statement).await;
+            audit.statement(&statement, true, &container.display(), &r);
+            match r {
+                Ok(()) => {
+                    let mut sh = shared.lock();
+                    sh.last_write = Some(what);
+                    sh.written += 1;
+                }
+                Err(e) => shared.lock().fail(
+                    if what == WriteKind::Delete {
+                        "delete"
+                    } else {
+                        "save"
+                    },
+                    &e,
+                ),
             }
-            Err(e) => shared.lock().fail(
-                if what == WriteKind::Delete {
-                    "delete"
-                } else {
-                    "save"
-                },
-                &e,
-            ),
-        },
+        }
     }
 }
 
@@ -705,6 +849,27 @@ mod tests {
         });
     }
 
+    /// BUG-0212: a write that reaches the session while the tab is
+    /// read-only is not sent, and says so; a read and a dry run are.
+    #[test]
+    fn a_queued_write_is_refused_once_the_tab_is_read_only() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let audit = hs_core::audit::Audit::new(dir.path().into(), Default::default())
+            .scope(Default::default());
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let delete = |dry_run| Cmd::DeleteMany {
+            container: ContainerRef::new("shop", "orders"),
+            filter: "{}".into(),
+            dry_run,
+        };
+        assert!(!refused(&delete(false), &shared, &audit));
+        shared.lock().read_only = true;
+        assert!(refused(&delete(false), &shared, &audit));
+        assert!(shared.lock().messages[0].1.contains("read-only"));
+        assert!(!refused(&delete(true), &shared, &audit));
+        assert!(!refused(&Cmd::Databases, &shared, &audit));
+    }
+
     #[test]
     fn messages_carry_whether_they_went_well() {
         let mut sh = Shared::default();
@@ -715,5 +880,35 @@ mod tests {
             sh.messages[1],
             (false, "Could not find: broken".to_string())
         );
+    }
+
+    #[test]
+    fn a_write_is_named_for_the_audit_log_and_a_read_is_not() {
+        let container = ContainerRef::new("shop", "orders");
+        let doc = Document {
+            json: serde_json::json!({"_id": "o1", "note": "hunter22"}),
+            id: "o1".into(),
+            rev: None,
+        };
+        let many = |dry_run| {
+            written(&Cmd::DeleteMany {
+                container: container.clone(),
+                filter: r#"{"note": "hunter22"}"#.into(),
+                dry_run,
+            })
+        };
+        assert!(written(&Cmd::Databases).is_none());
+        assert!(many(true).is_none(), "a dry run deletes nothing");
+        let saved = written(&Cmd::Save {
+            container: container.clone(),
+            doc,
+            mode: PutMode::Insert,
+        })
+        .expect("a write");
+        assert_eq!(
+            (saved.verb, saved.target.as_str(), saved.detail.as_str()),
+            ("insert", "shop.orders/o1", "_id, note")
+        );
+        assert_eq!(many(false).expect("a write").detail, "note");
     }
 }

@@ -216,19 +216,36 @@ fn placed_nodes(kind: Kind, root: roxmltree::Node) -> Vec<Placed> {
 /// point at it. A file that is not XML, or not of its kind, is an error
 /// that carries the line.
 pub fn outline(kind: Kind, text: &str) -> Result<Outline, String> {
+    outline_and_uses(kind, text, &[]).map(|(outline, _)| outline)
+}
+
+/// The outline, and the tables the file's transforms or actions use, in
+/// one reading (§4.6a).
+pub fn outline_and_uses(
+    kind: Kind,
+    text: &str,
+    variables: &[crate::project::Variable],
+) -> Result<(Outline, crate::lineage::Uses), String> {
     let (root_tag, hops_tag) = match kind {
         Kind::Pipeline => ("pipeline", "order"),
         Kind::Workflow => ("workflow", "hops"),
     };
-    with_root(text, root_tag, |root| Outline {
-        nodes: node_elements(kind, root)
-            .map(|c| Node {
-                name: child_text(c, "name"),
-                kind: child_text(c, "type"),
-            })
-            .filter(|n| !n.name.is_empty())
-            .collect(),
-        hops: hop_elements(root, hops_tag).count(),
+    with_root(text, root_tag, |root| {
+        let mut uses = crate::lineage::Uses::default();
+        for n in node_elements(kind, root) {
+            crate::lineage::read(kind, n, variables, &mut uses);
+        }
+        let outline = Outline {
+            nodes: node_elements(kind, root)
+                .map(|c| Node {
+                    name: child_text(c, "name"),
+                    kind: child_text(c, "type"),
+                })
+                .filter(|n| !n.name.is_empty())
+                .collect(),
+            hops: hop_elements(root, hops_tag).count(),
+        };
+        (outline, uses)
     })
 }
 

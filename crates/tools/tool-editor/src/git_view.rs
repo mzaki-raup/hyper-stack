@@ -25,6 +25,8 @@ use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
 use hs_ui::tree::TreeNode;
 
+use crate::local_history::LocalPane;
+
 /// Commits fetched per page of the history list.
 const PAGE: usize = 200;
 /// Quiet time after a file-system event before `git status` runs again.
@@ -36,14 +38,14 @@ const MARKS_MAX_CHARS: usize = 2_000_000;
 const ROW: f32 = 22.0;
 
 /// One answer from the blocking pool, picked up when it is ready.
-struct Pending<T>(Option<mpsc::Receiver<T>>);
+pub(crate) struct Pending<T>(Option<mpsc::Receiver<T>>);
 
 impl<T: Send + 'static> Pending<T> {
-    fn none() -> Self {
+    pub fn none() -> Self {
         Self(None)
     }
 
-    fn start(s: &Services, f: impl FnOnce() -> T + Send + 'static) -> Self {
+    pub fn start(s: &Services, f: impl FnOnce() -> T + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
         s.runtime.spawn_blocking(move || {
             let _ = tx.send(f());
@@ -51,11 +53,11 @@ impl<T: Send + 'static> Pending<T> {
         Self(Some(rx))
     }
 
-    fn busy(&self) -> bool {
+    pub fn busy(&self) -> bool {
         self.0.is_some()
     }
 
-    fn take(&mut self) -> Option<T> {
+    pub fn take(&mut self) -> Option<T> {
         let r = self.0.as_ref()?.try_recv();
         match r {
             Ok(v) => {
@@ -71,7 +73,7 @@ impl<T: Send + 'static> Pending<T> {
     }
 }
 
-type GitResult<T> = Result<T, String>;
+pub(crate) type GitResult<T> = Result<T, String>;
 
 fn err(e: hs_git::GitError) -> String {
     e.to_string()
@@ -144,6 +146,8 @@ struct Repo {
     generation: u64,
     /// The write side: commit box, stashes, branches, operations.
     ops: crate::git_ops::Ops,
+    /// The dialog that shows the repository's own filter commands.
+    trust_open: bool,
 }
 
 impl Repo {
@@ -157,6 +161,7 @@ impl Repo {
             again: false,
             generation: 0,
             ops: crate::git_ops::Ops::default(),
+            trust_open: false,
         }
     }
 
@@ -185,6 +190,8 @@ struct ChangeRef {
 pub(crate) enum GitAction {
     OpenFile(PathBuf),
     CopyPath(String),
+    /// An earlier version of a file, to put into its document.
+    Restore(PathBuf, String),
     /// What an operation said, for the toast.
     Toast(hs_core::tool::ToastLevel, String),
 }
@@ -313,7 +320,7 @@ impl DiffRows {
 }
 
 /// A diff being loaded or shown.
-struct DiffSlot {
+pub(crate) struct DiffSlot {
     pending: Pending<GitResult<FileDiff>>,
     rows: Option<GitResult<DiffRows>>,
     /// The diff itself, for per-hunk operations.
@@ -321,7 +328,7 @@ struct DiffSlot {
 }
 
 impl DiffSlot {
-    fn load(s: &Services, f: impl FnOnce() -> GitResult<FileDiff> + Send + 'static) -> Self {
+    pub fn load(s: &Services, f: impl FnOnce() -> GitResult<FileDiff> + Send + 'static) -> Self {
         Self {
             pending: Pending::start(s, f),
             rows: None,
@@ -329,7 +336,13 @@ impl DiffSlot {
         }
     }
 
-    fn poll(&mut self) {
+    /// Lines added and removed, once they are known.
+    pub fn counts(&self) -> Option<(usize, usize)> {
+        let rows = self.rows.as_ref()?.as_ref().ok()?;
+        Some((rows.added, rows.removed))
+    }
+
+    pub fn poll(&mut self) {
         if let Some(r) = self.pending.take() {
             self.diff = r.as_ref().ok().cloned();
             self.rows = Some(r.map(|d| DiffRows::new(&d)));
@@ -464,6 +477,8 @@ enum MainView {
     /// The merge editor of the last of `merges`.
     Conflict,
     History(HistoryPane),
+    /// A file's own versions, without git (FEAT-0253).
+    Local(LocalPane),
 }
 
 // ---- per-file gutter state ------------------------------------------------------
@@ -706,6 +721,7 @@ impl Git {
         match &mut self.main {
             Some(MainView::Diff(d)) => d.slot.poll(),
             Some(MainView::History(h)) => h.poll(s),
+            Some(MainView::Local(l)) => l.poll(s),
             Some(MainView::Conflict) | None => {}
         }
         // A newer status may have made the shown diff stale.
@@ -894,6 +910,10 @@ impl Git {
         self.show_change(all[next].clone(), s);
     }
 
+    pub fn open_local_history(&mut self, path: PathBuf, text: String, s: &Services) {
+        self.main = Some(MainView::Local(LocalPane::new(path, text, s)));
+    }
+
     pub fn open_history_for(&mut self, path: Option<&Path>, s: &Services) -> bool {
         let ri = path
             .and_then(|p| self.repo_for(p))
@@ -916,6 +936,7 @@ impl Git {
         let mut history: Option<PathBuf> = None;
         let mut refresh = false;
         let mut requests: Vec<(PathBuf, crate::git_ops::Request, bool)> = Vec::new();
+        let mut trust_error: Option<String> = None;
         let selected = self.selected_change().cloned();
         for (level, text) in self.toasts.drain(..) {
             actions.push(GitAction::Toast(level, text));
@@ -933,6 +954,30 @@ impl Git {
                         repo_header(ui, s, theme, r, &mut history, &mut refresh);
                         r.ops.ensure_lists(s, &r.root);
                         r.ops.ensure_operation(s, &r.root);
+                        // Its own filter commands, off until trusted
+                        // (BUG-0221).
+                        if let Some(st) = &r.status
+                            && !st.untrusted.is_empty()
+                        {
+                            let commands: Vec<(String, String)> = st
+                                .untrusted
+                                .iter()
+                                .map(|c| (c.key.clone(), c.command.clone()))
+                                .collect();
+                            let labels = hs_ui::repo_trust::Labels::fluent(|k| s.t(k));
+                            if hs_ui::repo_trust::bar(
+                                ui,
+                                theme,
+                                &labels,
+                                &commands,
+                                &mut r.trust_open,
+                            ) {
+                                if let Err(e) = hs_git::trust::keep(s, &r.root, &st.untrusted) {
+                                    trust_error = Some(e.to_string());
+                                }
+                                r.due = Some(Instant::now());
+                            }
+                        }
                         if let Some(st) = &r.status {
                             let protected = {
                                 let settings = s.settings.read();
@@ -1228,6 +1273,9 @@ impl Git {
                 }
             });
         self.queued.extend(requests);
+        if let Some(e) = trust_error {
+            actions.push(GitAction::Toast(hs_core::tool::ToastLevel::Error, e));
+        }
         if refresh {
             self.refresh_all();
         }
@@ -1549,6 +1597,16 @@ impl Git {
                     keys_free,
                     &mut actions,
                 );
+            }
+            Some(MainView::Local(l)) => {
+                let read = l.ui(ui, s, theme, &mut back, &mut side_by_side, font_size);
+                match read {
+                    Some(Ok(text)) => actions.push(GitAction::Restore(l.path.clone(), text)),
+                    Some(Err(e)) => {
+                        actions.push(GitAction::Toast(hs_core::tool::ToastLevel::Error, e));
+                    }
+                    None => {}
+                }
             }
             None => {}
         }
@@ -1901,7 +1959,7 @@ fn change_row(
     resp.tip(tip)
 }
 
-fn header(
+pub(crate) fn header(
     ui: &mut egui::Ui,
     s: &Services,
     theme: &Theme,
@@ -1923,7 +1981,7 @@ fn header(
     });
 }
 
-fn mode_toggle(ui: &mut egui::Ui, s: &Services, side_by_side: &mut bool) {
+pub(crate) fn mode_toggle(ui: &mut egui::Ui, s: &Services, side_by_side: &mut bool) {
     hs_ui::form::selectable_value(
         ui,
         side_by_side,
@@ -1938,7 +1996,7 @@ fn mode_toggle(ui: &mut egui::Ui, s: &Services, side_by_side: &mut bool) {
     );
 }
 
-fn counts_label(ui: &mut egui::Ui, theme: &Theme, counts: Option<(usize, usize)>) {
+pub(crate) fn counts_label(ui: &mut egui::Ui, theme: &Theme, counts: Option<(usize, usize)>) {
     if let Some((a, r)) = counts {
         ui.label(
             egui::RichText::new(format!("+{a}"))
@@ -1954,7 +2012,7 @@ fn counts_label(ui: &mut egui::Ui, theme: &Theme, counts: Option<(usize, usize)>
 }
 
 #[allow(clippy::too_many_arguments)]
-fn diff_body(
+pub(crate) fn diff_body(
     ui: &mut egui::Ui,
     s: &Services,
     theme: &Theme,

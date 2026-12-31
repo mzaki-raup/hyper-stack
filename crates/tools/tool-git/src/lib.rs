@@ -18,6 +18,8 @@ mod history;
 pub mod host;
 pub mod hosts;
 mod pane;
+pub mod start;
+pub mod timeline;
 mod tree;
 mod verbs;
 
@@ -906,13 +908,18 @@ impl Tool for GitTool {
             ("git.tag", "Git: Tag…"),
             ("git.flow", "Git: Git Flow…"),
             ("git.terminal", "Git: Open Terminal Here"),
+            ("git.bisect", "Git: Bisect…"),
+            ("git.bisect_good", "Git: Bisect, This Commit Is Good"),
+            ("git.bisect_bad", "Git: Bisect, This Commit Is Bad"),
+            ("git.bisect_skip", "Git: Bisect, Skip This Commit"),
+            ("git.bisect_stop", "Git: Stop Bisect"),
         ]
         .into_iter()
         .chain(forge.iter().copied())
         .map(|(id, title)| hs_core::tool::CommandDescriptor {
             id: id.into(),
             title: title.into(),
-            shortcut_action: None,
+            shortcut_action: id.starts_with("git.bisect").then(|| id.into()),
         })
         .chain(self.pane.merging().into_iter().flat_map(|_| {
             hs_editor::merge::COMMANDS

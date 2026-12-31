@@ -242,6 +242,68 @@ fn result_columns(values: &[serde_json::Value], order: &[String]) -> Vec<String>
     columns
 }
 
+/// What the views draw of one page of results, made when a view first
+/// needs it and kept while the page is the same one (BUG-0218).
+struct Built {
+    /// The page. Holding it is what makes a change of it a new one.
+    docs: Arc<Vec<Document>>,
+    order: Vec<String>,
+    table: Option<(Vec<String>, Vec<Vec<String>>)>,
+    /// The documents' JSON by line, and the longest line's length.
+    json: Option<(Vec<String>, usize)>,
+}
+
+impl Built {
+    fn keep<'a>(
+        kept: &'a mut Option<Built>,
+        docs: &Arc<Vec<Document>>,
+        order: &[String],
+    ) -> &'a mut Built {
+        if !kept
+            .as_ref()
+            .is_some_and(|b| Arc::ptr_eq(&b.docs, docs) && b.order == order)
+        {
+            *kept = None;
+        }
+        kept.get_or_insert_with(|| Built {
+            docs: docs.clone(),
+            order: order.to_vec(),
+            table: None,
+            json: None,
+        })
+    }
+
+    fn table(&mut self) -> &(Vec<String>, Vec<Vec<String>>) {
+        self.table.get_or_insert_with(|| {
+            let values: Vec<serde_json::Value> = self.docs.iter().map(|d| d.json.clone()).collect();
+            let columns = result_columns(&values, &self.order);
+            let rows = flatten::rows(&values, &columns)
+                .into_iter()
+                .map(|r| {
+                    r.into_iter()
+                        .map(|c| if c.missing { String::new() } else { c.text })
+                        .collect()
+                })
+                .collect();
+            (columns, rows)
+        })
+    }
+
+    fn json(&mut self) -> &(Vec<String>, usize) {
+        self.json.get_or_insert_with(|| {
+            let mut lines: Vec<String> = Vec::new();
+            for d in self.docs.iter() {
+                if let Some(last) = lines.last_mut() {
+                    last.push(',');
+                }
+                lines.extend(flatten::pretty(&d.json).lines().map(str::to_string));
+            }
+            let widest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            (lines, widest)
+        })
+    }
+}
+
 /// The column a flattened path belongs to: `c_udt.length_cm` is `c_udt`.
 fn top_level(path: &str) -> &str {
     path.split('.').next().unwrap_or(path)
@@ -467,10 +529,13 @@ pub struct NoSqlTool {
     indexes_table: TableState,
     /// The document being edited, and its text.
     editing: Option<(Document, String)>,
+    /// The open document beside another (FEAT-0236).
+    comparing: Option<crate::compare_ui::CompareDialog>,
     /// `true` while the editor holds a new document.
     inserting: bool,
     popup: Option<Popup>,
     seen_run: u64,
+    built: Option<Built>,
     /// Cancels the read in flight; dropped with the tab, which cancels it
     /// too.
     cancel: Option<runner::Cancel>,
@@ -564,9 +629,11 @@ impl NoSqlTool {
             table: TableState::default(),
             indexes_table: TableState::default(),
             editing: None,
+            comparing: None,
             inserting: false,
             popup: None,
             seen_run: 0,
+            built: None,
             cancel: None,
             pages: vec![None],
             page_no: 1,
@@ -887,12 +954,13 @@ impl NoSqlTool {
         {
             self.connect(s);
         }
+        self.shared.lock().read_only = self.read_only();
     }
 
     /// Whether the open session refuses writes on a flag it was opened
-    /// with (Cassandra's does), so a change of the guard reconnects it.
+    /// with (Cassandra's and DynamoDB's do), so a change of the guard reconnects it.
     fn bakes_read_only(&self) -> bool {
-        self.kind == Some(StoreKind::Cassandra) && self.cmd.is_some()
+        matches!(self.kind, Some(StoreKind::Cassandra | StoreKind::Dynamo)) && self.cmd.is_some()
     }
 
     /// Open the session again for Allow Writes without starting the tab
@@ -1026,7 +1094,7 @@ impl NoSqlTool {
             }
         };
         tracing::info!("nosql: connecting {} ({})", self.conn_name, fields.kind);
-        let (tx, cancel) = runner::spawn(&s.runtime, opener, self.shared.clone());
+        let (tx, cancel) = runner::spawn(&s.runtime, opener, self.shared.clone(), self.audit(s));
         self.cmd = Some(tx);
         self.cancel = Some(cancel);
     }
@@ -1163,9 +1231,21 @@ impl NoSqlTool {
             .map(|key| s.i18n.t_args(key, &[("env", &self.env_name)]))
     }
 
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("nosql", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
+    fn note_refused(&self, s: &Services, cmd: &Cmd, why: &str) {
+        if let Some(w) = runner::written(cmd) {
+            self.audit(s).refused(w.verb, &w.target, &w.detail, why);
+        }
+    }
+
     /// Ask before a write the guards cover, or run it now.
     fn guarded(&mut self, cx: &mut ToolContext, cmd: Cmd) {
         if let Some(why) = self.refusal_text(cx.services) {
+            self.note_refused(cx.services, &cmd, &why);
             cx.toast(ToastLevel::Error, why);
             return;
         }
@@ -1372,6 +1452,10 @@ impl Tool for NoSqlTool {
                 ..c("nosql.explain", "NoSQL: Explain the Query")
             },
             CommandDescriptor {
+                shortcut_action: Some("nosql.compare".into()),
+                ..c("nosql.compare", "NoSQL: Compare the Open Document")
+            },
+            CommandDescriptor {
                 shortcut_action: Some("nosql.export".into()),
                 ..c("nosql.export", "NoSQL: Export the Collection")
             },
@@ -1510,6 +1594,12 @@ impl Tool for NoSqlTool {
                 } else {
                     self.state.tab = Tab::Indexes;
                     self.new_index();
+                }
+                true
+            }
+            "nosql.compare" => {
+                if !self.open_compare() {
+                    cx.toast(ToastLevel::Info, cx.services.t("nosql-compare-none"));
                 }
                 true
             }
@@ -2201,10 +2291,14 @@ impl NoSqlTool {
                 self.console_page();
             }
             Decision::Refuse(key) => {
-                cx.toast(
-                    ToastLevel::Error,
-                    s.i18n.t_args(key, &[("env", &self.env_name)]),
+                let why = s.i18n.t_args(key, &[("env", &self.env_name)]);
+                self.audit(s).statement_refused(
+                    &statement,
+                    true,
+                    c.target.as_deref().unwrap_or_default(),
+                    &why,
                 );
+                cx.toast(ToastLevel::Error, why);
             }
             Decision::Ask => {
                 let need = match c.class {
@@ -2649,7 +2743,9 @@ impl NoSqlTool {
                 DEFAULT_LIMIT
             };
             if ui
-                .add(egui::DragValue::new(&mut limit).range(1..=1000))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut limit).range(1..=1000),
+                ))
                 .changed()
             {
                 self.state.limit = limit;
@@ -2920,7 +3016,10 @@ impl NoSqlTool {
                 }),
             );
         }
-        let values: Vec<serde_json::Value> = docs.iter().map(|d| d.json.clone()).collect();
+        // The store's own column order (Cassandra: the key first); an empty
+        // page still shows its header.
+        let order = summary.as_ref().map(|s| &s.columns[..]).unwrap_or(&[]);
+        let built = Built::keep(&mut self.built, &docs, order);
         // A Cassandra page with no rows keeps its header and says so under it.
         let empty_hint = cql.then(|| s.t("nosql-cql-empty-table"));
         egui::ScrollArea::both()
@@ -2928,14 +3027,9 @@ impl NoSqlTool {
             .auto_shrink([false, false])
             .show(ui, |ui| match self.state.view {
                 View::Table => {
-                    // The store's own column order (Cassandra: the key
-                    // first), and its key columns marked; an empty page
-                    // still shows its header.
-                    let (order, keys) = summary
-                        .as_ref()
-                        .map(|s| (s.columns.clone(), s.keys.clone()))
-                        .unwrap_or_default();
-                    let columns = result_columns(&values, &order);
+                    // The key columns are marked.
+                    let keys = summary.as_ref().map(|s| &s.keys[..]).unwrap_or(&[]);
+                    let (columns, rows) = built.table();
                     let specs: Vec<ColumnSpec> = columns
                         .iter()
                         .map(|c| {
@@ -2947,19 +3041,11 @@ impl NoSqlTool {
                             ColumnSpec::new(title, 160.0)
                         })
                         .collect();
-                    let rows: Vec<Vec<String>> = flatten::rows(&values, &columns)
-                        .into_iter()
-                        .map(|r| {
-                            r.into_iter()
-                                .map(|c| if c.missing { String::new() } else { c.text })
-                                .collect()
-                        })
-                        .collect();
                     let table = DataTable {
                         theme,
                         columns: &specs,
-                        rows: &rows,
-                        row_height: hs_ui::table::ROW_HEIGHT,
+                        rows,
+                        row_height: hs_ui::table::row_height(),
                         show_filter: false,
                         copy_row_label: &s.t("nosql-copy-row"),
                         built_in_menu: true,
@@ -3008,19 +3094,39 @@ impl NoSqlTool {
                     }
                 }
                 View::Json => {
-                    let mut text = docs
-                        .iter()
-                        .map(|d| flatten::pretty(&d.json))
-                        .collect::<Vec<_>>()
-                        .join(",\n");
-                    ui.add(
-                        egui::TextEdit::multiline(&mut text)
-                            .code_editor()
-                            .interactive(false)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let (lines, widest) = built.json();
+                    let font = egui::TextStyle::Monospace.resolve(ui.style());
+                    let (row, wide) =
+                        ui.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, '0')));
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.set_min_width(*widest as f32 * wide);
+                    hs_ui::table::visible_rows(ui, row, lines.len(), |ui, i| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&lines[i]).font(font.clone()))
+                                .extend(),
+                        );
+                    });
                 }
             });
+    }
+
+    /// Put the open document beside another; `false` when none is open.
+    fn open_compare(&mut self) -> bool {
+        let Some((doc, text)) = &self.editing else {
+            return false;
+        };
+        let name = if doc.id.is_empty() {
+            "#".to_string()
+        } else {
+            doc.id.clone()
+        };
+        let docs = self.shared.lock().docs.clone();
+        self.comparing = Some(crate::compare_ui::CompareDialog::new(
+            name,
+            text.clone(),
+            docs,
+        ));
+        true
     }
 
     /// The open document's JSON, in the column right of the results
@@ -3058,6 +3164,7 @@ impl NoSqlTool {
         let mut save = false;
         let mut delete = false;
         let mut close = false;
+        let mut compare = false;
         let height = ui.available_height() - 36.0 - 2.0 * form::PANE_GAP;
         json_editor(ui, text, height);
         ui.add_space(form::PANE_GAP);
@@ -3076,10 +3183,19 @@ impl NoSqlTool {
             {
                 delete = true;
             }
+            if form::button(ui, theme, ph::ARROWS_LEFT_RIGHT, &s.t("nosql-compare"))
+                .tip(s.t("nosql-compare-tip"))
+                .clicked()
+            {
+                compare = true;
+            }
             if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
                 close = true;
             }
         });
+        if compare {
+            self.open_compare();
+        }
         if save {
             let text = self
                 .editing
@@ -3090,15 +3206,17 @@ impl NoSqlTool {
                 Ok(json) if self.kind.is_some_and(StoreKind::reviews_writes) => {
                     // The statement first, in a review; the editor stays
                     // open until it has run (nosql.md, *Cassandra*).
-                    if let Some(why) = self.refusal_text(cx.services) {
-                        cx.toast(ToastLevel::Error, why);
-                    } else if let Some(c) = self.container() {
+                    if let Some(c) = self.container() {
                         let edited = Document::new(json, doc.id.clone(), None);
-                        self.send(Cmd::Plan {
-                            container: c,
-                            original: (!self.inserting).then(|| doc.clone()),
-                            edited,
-                        });
+                        let original = (!self.inserting).then(|| doc.clone());
+                        self.guarded(
+                            cx,
+                            Cmd::Plan {
+                                container: c,
+                                original,
+                                edited,
+                            },
+                        );
                     }
                 }
                 Ok(json) => {
@@ -3135,10 +3253,8 @@ impl NoSqlTool {
             if self.kind.is_some_and(StoreKind::reviews_writes) {
                 // The DELETE statement, in a review that is its
                 // confirmation.
-                if let Some(why) = self.refusal_text(cx.services) {
-                    cx.toast(ToastLevel::Error, why);
-                } else if let Some(c) = self.container() {
-                    self.send(Cmd::PlanDelete { container: c, doc });
+                if let Some(c) = self.container() {
+                    self.guarded(cx, Cmd::PlanDelete { container: c, doc });
                 }
             } else {
                 self.popup = Some(Popup::Delete { doc });
@@ -3452,6 +3568,9 @@ impl NoSqlTool {
     /// anything is picked where a write would be.
     fn ask_import(&mut self, cx: &mut ToolContext) {
         if let Some(why) = self.refusal_text(cx.services) {
+            let name = self.container().map(|c| c.display());
+            self.audit(cx.services)
+                .refused("import", &name.unwrap_or_default(), "", &why);
             return cx.toast(ToastLevel::Error, why);
         }
         let (Some(c), Some(kind)) = (self.container(), self.kind) else {
@@ -3473,6 +3592,8 @@ impl NoSqlTool {
         if !ask.dry_run
             && let Some(why) = self.refusal_text(s)
         {
+            let name = form.target().display();
+            self.audit(s).refused("import", &name, "", &why);
             return cx.toast(ToastLevel::Error, why);
         }
         let open = match self.second_session(s) {
@@ -3482,6 +3603,7 @@ impl NoSqlTool {
         let (c, new) = (form.target(), form.is_new_target());
         let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
         let title = s.i18n.t_args("nosql-import-job", &[("name", &c.display())]);
+        let audit = (!ask.dry_run).then(|| self.audit(s));
         s.jobs.spawn(title, "nosql", move |h| async move {
             let run = async {
                 let mut store = open.await?;
@@ -3492,6 +3614,10 @@ impl NoSqlTool {
                 crate::transfer::import(store.as_mut(), &c, &ask, &h).await
             };
             let r = run.await;
+            if let Some(audit) = audit {
+                let n = r.as_ref().map_or(String::new(), |o| o.done.to_string());
+                audit.done("import", &c.display(), &n, &r);
+            }
             let mut sh = shared.lock();
             // A failure may have come after whole batches were written.
             sh.imported = (!ask.dry_run).then_some(new);
@@ -3568,6 +3694,8 @@ impl NoSqlTool {
         let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
         let name = format!("{} · {}", profile.name, ask.to.display());
         let title = s.i18n.t_args("nosql-copy-job", &[("name", &name)]);
+        // The connection that is written to, which may be another one.
+        let audit = s.audit_scope("nosql", &profile.id);
         s.jobs.spawn(title, "nosql", move |h| async move {
             let run = async {
                 let (mut from, mut to) = (from.await?, to.await?);
@@ -3582,6 +3710,9 @@ impl NoSqlTool {
                 error: Some(e),
                 ..Default::default()
             });
+            let r = end.error.as_ref().map_or(Ok(()), Err);
+            let detail = format!("{} from {}", end.outcome.done, ask.from.display());
+            audit.done("copy", &ask.to.display(), &detail, &r);
             for bad in &end.outcome.bad {
                 h.log(&bad.why);
             }
@@ -3695,7 +3826,7 @@ impl NoSqlTool {
                     theme,
                     columns: &columns,
                     rows: &rows,
-                    row_height: hs_ui::table::ROW_HEIGHT,
+                    row_height: hs_ui::table::row_height(),
                     show_filter: rows.len() > 10,
                     copy_row_label: &s.t("nosql-copy-row"),
                     built_in_menu: true,
@@ -3827,6 +3958,11 @@ impl NoSqlTool {
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
+        if let Some(c) = &mut self.comparing
+            && !c.show(ui.ctx(), s, &theme)
+        {
+            self.comparing = None;
+        }
         // A planned write waits for its review; a reviewed write that ran
         // reads the page on screen again.
         let (review, written, last_write, unchanged) = {
@@ -3997,10 +4133,14 @@ impl NoSqlTool {
                     Answer::Open => {}
                     Answer::Cancel => keep = None,
                     Answer::Create => {
-                        if let Some(why) = self.refusal_text(s) {
-                            f.failed(why);
-                        } else if let Some(cmd) = f.command(&designs) {
-                            self.ask_couch(cmd);
+                        if let Some(cmd) = f.command(&designs) {
+                            match self.refusal_text(s) {
+                                Some(why) => {
+                                    self.note_refused(s, &Cmd::Couch(cmd), &why);
+                                    f.failed(why);
+                                }
+                                None => self.ask_couch(cmd),
+                            }
                         }
                     }
                 }
@@ -4009,13 +4149,13 @@ impl NoSqlTool {
                 Answer::Open => {}
                 Answer::Cancel => keep = None,
                 Answer::Create => {
-                    if let Some(why) = self.refusal_text(s) {
-                        cx.toast(ToastLevel::Error, why);
-                    } else {
-                        match ask.command() {
-                            Ok(cmd) => self.ask_couch(cmd),
-                            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
+                    match (ask.command(), self.refusal_text(s)) {
+                        (Ok(cmd), Some(why)) => {
+                            self.note_refused(s, &Cmd::Couch(cmd), &why);
+                            cx.toast(ToastLevel::Error, why);
                         }
+                        (Ok(cmd), None) => self.ask_couch(cmd),
+                        (Err(e), _) => cx.toast(ToastLevel::Error, e.to_string()),
                     }
                     keep = None;
                 }
@@ -4036,10 +4176,14 @@ impl NoSqlTool {
                     Answer::Open => {}
                     Answer::Cancel => keep = None,
                     Answer::Create => {
-                        if let Some(why) = self.refusal_text(s) {
-                            f.failed(why);
-                        } else if let Some(cmd) = f.command(s) {
-                            self.ask_couch(cmd);
+                        if let Some(cmd) = f.command(s) {
+                            match self.refusal_text(s) {
+                                Some(why) => {
+                                    self.note_refused(s, &Cmd::Couch(cmd), &why);
+                                    f.failed(why);
+                                }
+                                None => self.ask_couch(cmd),
+                            }
                         }
                     }
                 }
@@ -4048,11 +4192,13 @@ impl NoSqlTool {
                 Answer::Open => {}
                 Answer::Cancel => keep = None,
                 Answer::Create => {
+                    let doc_id = r.0.doc_id.clone();
+                    let cmd = CouchCmd::StopReplication { doc_id };
                     if let Some(why) = self.refusal_text(s) {
+                        self.note_refused(s, &Cmd::Couch(cmd), &why);
                         cx.toast(ToastLevel::Error, why);
                     } else {
-                        let doc_id = r.0.doc_id.clone();
-                        self.ask_couch(CouchCmd::StopReplication { doc_id });
+                        self.ask_couch(cmd);
                     }
                     keep = None;
                 }
@@ -4243,10 +4389,11 @@ impl NoSqlTool {
                         self.protected,
                         self.writes_unlocked,
                     ) {
-                        Decision::Refuse(key) => cx.toast(
-                            ToastLevel::Error,
-                            s.i18n.t_args(key, &[("env", &self.env_name)]),
-                        ),
+                        Decision::Refuse(key) => {
+                            let why = s.i18n.t_args(key, &[("env", &self.env_name)]);
+                            self.audit(s).statement_refused(&statement, true, "", &why);
+                            cx.toast(ToastLevel::Error, why);
+                        }
                         _ => {
                             self.send(Cmd::Console {
                                 statement,
@@ -4374,6 +4521,25 @@ fn json_editor(ui: &mut egui::Ui, text: &mut String, height: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0218: a page's rows and text are made once, and again when a
+    /// document of it was saved.
+    #[test]
+    fn a_page_is_laid_out_once() {
+        let doc = |n: i64| Document::new(serde_json::json!({ "n": n }), n.to_string(), None);
+        let mut docs = Arc::new(vec![doc(1), doc(2)]);
+        let mut kept = None;
+        let first = Built::keep(&mut kept, &docs, &[]).table().1.as_ptr();
+        let again = Built::keep(&mut kept, &docs, &[]);
+        assert_eq!(again.table().1.as_ptr(), first);
+        let (lines, widest) = again.json();
+        assert_eq!(lines.join("\n"), "{\n  \"n\": 1\n},\n{\n  \"n\": 2\n}");
+        assert_eq!(*widest, 8);
+        Arc::make_mut(&mut docs)[0] = doc(9);
+        let after = Built::keep(&mut kept, &docs, &[]);
+        assert_eq!(after.table().1[0], ["9"]);
+        assert!(after.json().0[1].ends_with('9'));
+    }
 
     /// A click anywhere in the editor's column puts the keyboard in it,
     /// far below the document's last line too (BUG-0151).

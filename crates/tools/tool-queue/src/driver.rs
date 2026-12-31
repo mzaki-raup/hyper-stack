@@ -34,6 +34,8 @@ pub struct Caps {
     /// Peek can start from a position the user gives (offset, id,
     /// sequence).
     pub peek_from: bool,
+    /// Dead letters can be sent back to where they came from (FEAT-0245).
+    pub send_back: bool,
 }
 
 /// A queue, topic, stream or subject: whatever the kind calls the thing
@@ -48,6 +50,9 @@ pub struct Destination {
     /// Messages waiting, for the dashboard's total: ready messages, a
     /// stream's length. `None` where the kind has no such figure.
     pub depth: Option<u64>,
+    /// How it is set up, as `en.ftl` key and value: what Compare
+    /// Environments compares, where the figures only say how busy it is.
+    pub settings: Vec<(&'static str, String)>,
 }
 
 /// One message as Peek shows it.
@@ -199,6 +204,21 @@ pub trait Driver: Send {
     async fn delete(&mut self, dest: &Destination) -> Result<()> {
         Err(format!("“{}” cannot be deleted from here", dest.name))
     }
+
+    /// Send up to `count` dead letters of `dest` back: each to where it
+    /// came from, or all to `to`. RabbitMQ only (`dead.rs`).
+    async fn send_back(
+        &mut self,
+        dest: &Destination,
+        _to: &str,
+        _count: usize,
+        _progress: &Progress,
+    ) -> Result<crate::dead::Sent> {
+        Err(format!(
+            "“{}” does not say where its messages came from",
+            dest.name
+        ))
+    }
     async fn bindings(&mut self, _dest: &Destination) -> Result<Vec<Binding>> {
         Ok(Vec::new())
     }
@@ -342,6 +362,16 @@ impl Driver for Guarded {
     async fn delete(&mut self, dest: &Destination) -> Result<()> {
         self.allow("Delete")?;
         self.inner.delete(dest).await
+    }
+    async fn send_back(
+        &mut self,
+        dest: &Destination,
+        to: &str,
+        count: usize,
+        progress: &Progress,
+    ) -> Result<crate::dead::Sent> {
+        self.allow("Send Back")?;
+        self.inner.send_back(dest, to, count, progress).await
     }
     async fn bindings(&mut self, dest: &Destination) -> Result<Vec<Binding>> {
         self.inner.bindings(dest).await

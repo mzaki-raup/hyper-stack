@@ -795,15 +795,17 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &hs_core::Services, theme: &hs_u
                 }
                 Mode::Number => {
                     form::label(ui, &s.t("dt-gen-from"));
-                    ui.add(egui::DragValue::new(&mut st.low));
+                    ui.add(hs_ui::scroll::Wheel(egui::DragValue::new(&mut st.low)));
                     ui.end_row();
                     form::label(ui, &s.t("dt-gen-to"));
-                    ui.add(egui::DragValue::new(&mut st.high));
+                    ui.add(hs_ui::scroll::Wheel(egui::DragValue::new(&mut st.high)));
                     ui.end_row();
                 }
                 Mode::Password => {
                     form::label(ui, &s.t("dt-gen-length"));
-                    ui.add(egui::DragValue::new(&mut st.pw_length).range(1..=512));
+                    ui.add(hs_ui::scroll::Wheel(
+                        egui::DragValue::new(&mut st.pw_length).range(1..=512),
+                    ));
                     ui.end_row();
                     // Options in a form grid stay one per row (CR-0078).
                     let symbols = s.t("dt-gen-symbols");
@@ -839,7 +841,9 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &hs_core::Services, theme: &hs_u
                 }
                 Mode::Passphrase => {
                     form::label(ui, &s.t("dt-gen-words"));
-                    ui.add(egui::DragValue::new(&mut st.phrase_words).range(1..=64));
+                    ui.add(hs_ui::scroll::Wheel(
+                        egui::DragValue::new(&mut st.phrase_words).range(1..=64),
+                    ));
                     ui.end_row();
                     form::label(ui, &s.t("dt-gen-separator"));
                     ui.add(form::line_edit(&mut st.phrase_separator).desired_width(80.0));
@@ -868,7 +872,9 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &hs_core::Services, theme: &hs_u
                     form::centred_row(ui, |ui| {
                         let most = st.lorem_unit.most();
                         let count = &mut st.lorem_counts[st.lorem_unit.index()];
-                        ui.add(egui::DragValue::new(count).range(1..=most));
+                        ui.add(hs_ui::scroll::Wheel(
+                            egui::DragValue::new(count).range(1..=most),
+                        ));
                         egui::ComboBox::from_id_salt("dt-lorem-unit")
                             .selected_text(s.t(st.lorem_unit.label_key()))
                             .show_ui(ui, |ui| {
@@ -890,7 +896,9 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &hs_core::Services, theme: &hs_u
             }
             if !matches!(st.mode, Mode::Password | Mode::Passphrase | Mode::Lorem) {
                 form::label(ui, &s.t("dt-gen-count"));
-                ui.add(egui::DragValue::new(&mut st.count).range(1..=1000));
+                ui.add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut st.count).range(1..=1000),
+                ));
                 ui.end_row();
             }
             form::label(ui, &s.t("dt-gen-seed"));

@@ -6,18 +6,16 @@
 
 use std::sync::Arc;
 
-use egui_plot::{Bar, BarChart, Legend, Line, Plot, Points};
 use hs_core::jobs::JobId;
 use hs_core::tool::{OpenRequest, ToastLevel, ToolContext};
 use hs_ui::form;
 use hs_ui::icons::ph;
-use hs_ui::palette8;
 use hs_ui::table::{ColumnSpec, DataTable, TableState};
 use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
 use parking_lot::Mutex;
 
-use crate::chart::{self, Plan, Reason, Series, SeriesKind, SeriesPlan};
+use crate::chart::{self, Plan, Reason};
 use crate::provider::{
     BiProvider, Card, Database, ExportFormat, Kind, Node, Param, ParamKind, Result, Table,
 };
@@ -616,7 +614,7 @@ pub(super) fn table_view(
             theme,
             columns: &done.specs,
             rows: &done.rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -674,267 +672,6 @@ pub(super) fn chart_view(ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme,
             };
             form::note(ui, theme, ph::LIGHTBULB, &s.t(key));
         }
-        Plan::Scalar(sc) => scalar(ui, theme, sc),
-        Plan::Progress { title, value, goal } => progress(ui, theme, title, *value, *goal),
-        Plan::Pie(slices) => pie(ui, theme, slices),
-        Plan::Series(p) => series(ui, theme, p),
+        plan => hs_ui::chart::show(ui, theme, plan),
     }
-}
-
-/// A number big enough to read and small enough to fit the tile: a
-/// dashboard's tile can be four columns wide (FEAT-0135, screen check).
-fn fit_size(ui: &egui::Ui, text: &str, max: f32) -> f32 {
-    let chars = text.chars().count().max(1) as f32;
-    (ui.available_width().max(40.0) / (chars * 0.58)).clamp(14.0, max)
-}
-
-fn scalar(ui: &mut egui::Ui, theme: &Theme, sc: &chart::Scalar) {
-    ui.add_space(24.0);
-    let size = fit_size(ui, &sc.value, 56.0);
-    ui.vertical_centered(|ui| {
-        ui.label(egui::RichText::new(&sc.value).size(size).strong());
-        ui.label(egui::RichText::new(&sc.title).color(theme.text_muted));
-        if let Some(c) = &sc.change {
-            let colour = if c.up { theme.success } else { theme.error };
-            let arrow = if c.up { ph::ARROW_UP } else { ph::ARROW_DOWN };
-            ui.label(egui::RichText::new(format!("{arrow} {}", c.text)).color(colour));
-        }
-    });
-}
-
-fn progress(ui: &mut egui::Ui, theme: &Theme, title: &str, value: f64, goal: f64) {
-    ui.add_space(24.0);
-    let text = format!("{} / {}", fmt_num(value), fmt_num(goal));
-    let size = fit_size(ui, &text, 40.0);
-    ui.vertical_centered(|ui| {
-        ui.label(egui::RichText::new(&text).size(size).strong());
-        ui.label(egui::RichText::new(title).color(theme.text_muted));
-        ui.add_space(form::ROW_GAP);
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().min(520.0), 22.0),
-            egui::Sense::hover(),
-        );
-        ui.painter().rect_filled(rect, 4.0, theme.surface);
-        let frac = (value / goal).clamp(0.0, 1.0) as f32;
-        let mut filled = rect;
-        filled.set_right(rect.left() + rect.width() * frac);
-        ui.painter().rect_filled(
-            filled,
-            4.0,
-            if value >= goal {
-                theme.success
-            } else {
-                theme.accent
-            },
-        );
-    });
-}
-
-fn fmt_num(v: f64) -> String {
-    if v.fract() == 0.0 {
-        format!("{}", v as i64)
-    } else {
-        format!("{v:.2}")
-    }
-}
-
-fn pie(ui: &mut egui::Ui, theme: &Theme, slices: &[chart::Slice]) {
-    let side = ui.available_height().clamp(90.0, 360.0);
-    ui.horizontal_top(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-        let centre = rect.center();
-        let radius = side / 2.0 - 4.0;
-        let mut mesh = egui::Mesh::default();
-        let mut from = -std::f32::consts::FRAC_PI_2;
-        for (i, sl) in slices.iter().enumerate() {
-            let sweep = (sl.percent / 100.0) as f32 * std::f32::consts::TAU;
-            let steps = ((sweep / 0.08).ceil() as usize).max(1);
-            let colour = palette8::by_index(i);
-            for k in 0..steps {
-                let a0 = from + sweep * k as f32 / steps as f32;
-                let a1 = from + sweep * (k + 1) as f32 / steps as f32;
-                let base = mesh.vertices.len() as u32;
-                for p in [
-                    centre,
-                    centre + radius * egui::vec2(a0.cos(), a0.sin()),
-                    centre + radius * egui::vec2(a1.cos(), a1.sin()),
-                ] {
-                    mesh.vertices.push(egui::epaint::Vertex {
-                        pos: p,
-                        uv: egui::epaint::WHITE_UV,
-                        color: colour,
-                    });
-                }
-                mesh.indices.extend([base, base + 1, base + 2]);
-            }
-            from += sweep;
-        }
-        ui.painter().add(egui::Shape::mesh(mesh));
-        ui.add_space(form::ROW_GAP * 2.0);
-        ui.vertical(|ui| {
-            for (i, sl) in slices.iter().enumerate() {
-                form::centred_row(ui, |ui| {
-                    let (sw, _) =
-                        ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                    ui.painter().rect_filled(sw, 2.0, palette8::by_index(i));
-                    ui.label(format!("{}  {:.1}%", sl.label, sl.percent));
-                });
-            }
-        });
-    });
-    let _ = theme;
-}
-
-fn series(ui: &mut egui::Ui, _theme: &Theme, p: &SeriesPlan) {
-    let height = ui.available_height().max(120.0);
-    let labels = p.x_labels.clone();
-    let at = |v: f64| -> String {
-        let r = v.round();
-        if (v - r).abs() > 1e-6 || r < 0.0 {
-            return String::new();
-        }
-        match &labels {
-            // A tick past the last category has no label.
-            Some(l) => l.get(r as usize).cloned().unwrap_or_default(),
-            None => fmt_num(v),
-        }
-    };
-    let horizontal = p.horizontal;
-    // The right axis is drawn in the left one's plot, so the hover reads
-    // the true value back out and says which axis it came from.
-    let scales: std::collections::HashMap<String, (f64, bool)> = p
-        .series
-        .iter()
-        .map(|s| {
-            (
-                if s.right {
-                    format!("{} (right)", s.name)
-                } else {
-                    s.name.clone()
-                },
-                (s.scale, s.right),
-            )
-        })
-        .collect();
-    let mut plot = Plot::new(ui.id().with("analytics-chart"))
-        .height(height)
-        .legend(Legend::default())
-        .allow_scroll(false)
-        .label_formatter({
-            let labels = p.x_labels.clone();
-            let horizontal = p.horizontal;
-            let scales = scales.clone();
-            move |hover| {
-                use egui_plot::HoverPosition;
-                let (name, x, y) = match hover {
-                    HoverPosition::NearDataPoint {
-                        plot_name,
-                        position,
-                        ..
-                    } => (Some(*plot_name), position.x, position.y),
-                    HoverPosition::Elsewhere { position } => (None, position.x, position.y),
-                };
-                let (cat, val) = if horizontal { (y, x) } else { (x, y) };
-                let cat = match &labels {
-                    Some(l) if (cat - cat.round()).abs() < 1e-6 && cat >= 0.0 => {
-                        l.get(cat.round() as usize).cloned().unwrap_or_default()
-                    }
-                    _ => fmt_num(cat),
-                };
-                let note = name
-                    .and_then(|n| scales.get(n))
-                    .map(|(scale, right)| (scale, *right))
-                    .filter(|(_, right)| *right);
-                let shown = note.map(|(scale, _)| val / scale).unwrap_or(val);
-                let suffix = if note.is_some() { " (right)" } else { "" };
-                Some(match name {
-                    Some(n) => format!("{n}\n{cat}: {}{suffix}", fmt_num(shown)),
-                    None => format!("{cat}: {}{suffix}", fmt_num(shown)),
-                })
-            }
-        });
-    if horizontal {
-        plot = plot.y_axis_formatter(move |m, _| at(m.value));
-        plot = plot.x_axis_label(egui::RichText::new(""));
-    } else {
-        plot = plot.x_axis_formatter(move |m, _| at(m.value));
-        plot = plot.x_axis_label(p.x_title.clone());
-    }
-    let bars: Vec<&Series> = p
-        .series
-        .iter()
-        .filter(|s| s.kind == SeriesKind::Bar)
-        .collect();
-    let n_bars = bars.len().max(1);
-    let group_w = 0.7 / if p.stacked { 1.0 } else { n_bars as f64 };
-    plot.show(ui, |plot_ui| {
-        // Stacked bars sit on the sum so far at each position.
-        let mut totals: std::collections::HashMap<i64, f64> = std::collections::HashMap::new();
-        let mut bar_no = 0usize;
-        for (i, s) in p.series.iter().enumerate() {
-            let colour = s
-                .colour
-                .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
-                .unwrap_or_else(|| palette8::by_index(i));
-            let plot_name = if s.right {
-                format!("{} (right)", s.name)
-            } else {
-                s.name.clone()
-            };
-            // A right-axis series is scaled into the left one's range.
-            let pts: Vec<[f64; 2]> = s.points.iter().map(|[x, y]| [*x, y * s.scale]).collect();
-            match s.kind {
-                SeriesKind::Line | SeriesKind::Area => {
-                    let mut line = Line::new(plot_name.clone(), pts.clone())
-                        .color(colour)
-                        .width(2.0);
-                    if s.kind == SeriesKind::Area {
-                        line = line.fill(0.0).fill_alpha(0.25);
-                    }
-                    plot_ui.line(line);
-                    plot_ui.points(
-                        Points::new(plot_name.clone(), pts.clone())
-                            .color(colour)
-                            .radius(3.0),
-                    );
-                }
-                SeriesKind::Scatter => {
-                    plot_ui.points(
-                        Points::new(plot_name.clone(), pts.clone())
-                            .color(colour)
-                            .radius(4.0),
-                    );
-                }
-                SeriesKind::Bar => {
-                    let shift = if p.stacked {
-                        0.0
-                    } else {
-                        (bar_no as f64 - (n_bars as f64 - 1.0) / 2.0) * group_w
-                    };
-                    bar_no += 1;
-                    let items: Vec<Bar> = pts
-                        .iter()
-                        .map(|[x, y]| {
-                            let mut b = Bar::new(x + shift, *y).width(group_w).fill(colour);
-                            if p.stacked {
-                                let key = x.round() as i64;
-                                let base = totals.entry(key).or_insert(0.0);
-                                b = b.base_offset(*base);
-                                *base += *y;
-                            }
-                            if horizontal {
-                                b = b.horizontal();
-                            }
-                            b
-                        })
-                        .collect();
-                    let mut chart = BarChart::new(plot_name.clone(), items).color(colour);
-                    if horizontal {
-                        chart = chart.horizontal();
-                    }
-                    plot_ui.bar_chart(chart);
-                }
-            }
-        }
-    });
 }

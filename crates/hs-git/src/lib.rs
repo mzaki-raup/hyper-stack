@@ -13,11 +13,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+pub mod bisect;
 pub mod blame;
 pub mod conflict;
 pub mod diff;
 pub mod graph;
 pub mod merge;
+pub mod trust;
 pub mod write;
 
 pub use diff::{DiffLine, FileDiff, Hunk, LineKind};
@@ -29,6 +31,12 @@ pub enum GitError {
     NotInstalled,
     #[error("git {command}: {message}")]
     Failed { command: String, message: String },
+    /// The repository's own config names filter commands the user has
+    /// not trusted yet, and this is not a verb that only reads (BUG-0221, BUG-0232).
+    #[error(
+        "This repository's own commands are not trusted yet. Review them in the bar over its changes."
+    )]
+    Untrusted,
 }
 
 pub type Result<T> = std::result::Result<T, GitError>;
@@ -46,6 +54,9 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 /// credential helper the Git activity hands a token through
 /// (`write::credential_env`).
 pub fn git_with_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>> {
+    if trust::waits(root, args) {
+        return Err(GitError::Untrusted);
+    }
     let mut cmd = hs_core::paths::background_command("git");
     cmd.arg("-C")
         .arg(root)
@@ -55,7 +66,13 @@ pub fn git_with_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<
             "core.quotepath=false",
             "-c",
             "color.ui=false",
+            // A command the repository's own config names: opening a
+            // folder runs nothing (docs/06 §1, BUG-0202).
+            "-c",
+            "core.fsmonitor=false",
         ])
+        // Its own filters and hooks too, until they are trusted (BUG-0221).
+        .args(trust::off(root).iter().flat_map(|v| ["-c", v.as_str()]))
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
@@ -185,6 +202,9 @@ pub struct Status {
     pub ahead: u32,
     pub behind: u32,
     pub files: Vec<FileStatus>,
+    /// The commands the repository names that the user has not trusted
+    /// yet; until then only reads are run (BUG-0221, BUG-0232).
+    pub untrusted: std::sync::Arc<Vec<trust::Named>>,
 }
 
 /// An in-progress Git sequencer operation that may need continuation or
@@ -252,7 +272,9 @@ pub fn status(root: &Path) -> Result<Status> {
             "--untracked-files=all",
         ],
     )?;
-    Ok(parse_status(&String::from_utf8_lossy(&out)))
+    let mut st = parse_status(&String::from_utf8_lossy(&out));
+    st.untrusted = trust::pending(root);
+    Ok(st)
 }
 
 /// Parse `git status --porcelain=v2 --branch -z`.
@@ -362,7 +384,13 @@ pub fn file_diff(root: &Path, path: &str, side: Side) -> Result<FileDiff> {
     match side {
         Side::Untracked => Ok(diff::all_added(path, &root.join(path))),
         Side::Staged | Side::Unstaged => {
-            let mut args = vec!["diff", "--no-ext-diff", "-M"];
+            let mut args = vec![
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-M",
+            ];
             if side == Side::Staged {
                 args.push("--cached");
             }
@@ -477,6 +505,22 @@ pub fn log(root: &Path, skip: usize, limit: usize) -> Result<Vec<Commit>> {
     }
 }
 
+/// The commits of every branch committed between two times (Unix seconds,
+/// both included), newest first and at most `limit`. [`Commit::time`] is
+/// when it was committed here, not when it was written: a commit made last
+/// week and rebased an hour ago arrived an hour ago.
+pub fn commits_between(root: &Path, from: i64, to: i64, limit: usize) -> Result<Vec<Commit>> {
+    let format = LOG_FORMAT.replace("%at", "%ct");
+    let since = format!("--since=@{from}");
+    let until = format!("--until=@{to}");
+    let limit = format!("--max-count={limit}");
+    match git(root, &["log", "--all", &format, &since, &until, &limit]) {
+        Ok(out) => Ok(parse_log(&String::from_utf8_lossy(&out))),
+        Err(GitError::Failed { message, .. }) if message.contains("any commits") => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Every branch's history (`--all`, topological order) or one file's,
 /// for the Git activity's graph: `path` limits the log to the commits
 /// that touched it (File History), `all` takes every ref rather than the
@@ -490,7 +534,14 @@ pub fn log_with(
 ) -> Result<Vec<Commit>> {
     let skip = format!("--skip={skip}");
     let limit = format!("--max-count={limit}");
-    let mut args = vec!["log", LOG_FORMAT, "--topo-order", &skip, &limit];
+    let mut args = vec![
+        "--literal-pathspecs",
+        "log",
+        LOG_FORMAT,
+        "--topo-order",
+        &skip,
+        &limit,
+    ];
     if all {
         args.push("--all");
     }
@@ -507,7 +558,7 @@ pub fn log_with(
 
 /// Who last touched each line of `path` (the work tree copy, or `rev`'s).
 pub fn blame(root: &Path, path: &str, rev: Option<&str>) -> Result<Vec<blame::BlameLine>> {
-    let mut args = vec!["blame", "--porcelain"];
+    let mut args = vec!["blame", "--no-textconv", "--porcelain"];
     if let Some(r) = rev {
         args.push(r);
     }
@@ -637,12 +688,30 @@ pub fn commit_file_diff(
     }
     let out = match first_parent {
         Some(p) => {
-            let mut args = vec!["diff", "--no-ext-diff", "-M", p, id, "--"];
+            let mut args = vec![
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-M",
+                p,
+                id,
+                "--",
+            ];
             args.extend(paths);
             git(root, &args)?
         }
         None => {
-            let mut args = vec!["show", "--no-ext-diff", "--format=", "-M", id, "--"];
+            let mut args = vec![
+                "--literal-pathspecs",
+                "show",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--format=",
+                "-M",
+                id,
+                "--",
+            ];
             args.extend(paths);
             git(root, &args)?
         }

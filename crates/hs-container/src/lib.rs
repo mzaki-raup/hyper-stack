@@ -20,6 +20,7 @@ pub mod run;
 pub mod scan;
 pub mod swarm;
 pub mod web;
+pub mod why;
 
 pub use cli::{Engine, Invocation, Sudo, Verb};
 pub use compose::{ComposeVerb, Project};

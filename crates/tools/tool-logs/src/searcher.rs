@@ -39,6 +39,14 @@ pub fn unregister_tab(uri: &str) {
     open.retain(|(u, _, w)| u != uri && w.strong_count() > 0);
 }
 
+/// Every open tab: its uri, its label and its records.
+pub(crate) fn tabs() -> Vec<(String, String, Arc<Mutex<Shared>>)> {
+    let open = OPEN.lock();
+    open.iter()
+        .filter_map(|(uri, label, weak)| weak.upgrade().map(|s| (uri.clone(), label.clone(), s)))
+        .collect()
+}
+
 /// How many tabs are searchable, for the tests and the panel's hint.
 pub fn open_tabs() -> usize {
     let mut open = OPEN.lock();
@@ -65,16 +73,8 @@ impl Searcher for TabSearcher {
         // The list is copied out first so the registry is not held while
         // each tab's own lock is taken: two locks held at once is how a
         // deadlock starts, and a tab's lock is contended by its reader.
-        let tabs: Vec<(String, String, Arc<Mutex<Shared>>)> = {
-            let open = OPEN.lock();
-            open.iter()
-                .filter_map(|(uri, label, weak)| {
-                    weak.upgrade().map(|s| (uri.clone(), label.clone(), s))
-                })
-                .collect()
-        };
         let mut out = Vec::new();
-        for (uri, label, shared) in tabs {
+        for (uri, label, shared) in tabs() {
             // The asking tab leaves itself out: the record is already on
             // screen there.
             if query.excluded(&uri) {

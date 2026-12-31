@@ -27,13 +27,21 @@ pub struct Effective<'a> {
 }
 
 /// Inherited roles: muted, marked, without Unassign.
-fn inherited_rows(ui: &mut egui::Ui, cx: &Cx<'_>, glyph: &str, roles: &[&Role]) {
+fn inherited_rows(
+    ui: &mut egui::Ui,
+    cx: &Cx<'_>,
+    glyph: &str,
+    roles: &[&Role],
+    why: &mut Option<&mut Option<Role>>,
+) {
     let theme = cx.theme;
     for r in roles {
         form::centred_row(ui, |ui| {
             ui.label(egui::RichText::new(glyph).color(theme.text_muted));
             ui.label(egui::RichText::new(&r.name).color(theme.text_muted));
             super::common::chip(ui, &cx.t("idm-inherited"), theme.text_muted);
+            to_actions(ui);
+            why_button(ui, cx, r, why);
         })
         .response
         .on_hover_text(cx.t("idm-inherited-tip"));
@@ -41,9 +49,32 @@ fn inherited_rows(ui: &mut egui::Ui, cx: &Cx<'_>, glyph: &str, roles: &[&Role]) 
     }
 }
 
+/// Where a role row's actions start, so that they stand in one column; a
+/// longer name pushes its own along.
+const ACTIONS_AT: f32 = 240.0;
+
+/// Leave the rest of the name's column free.
+fn to_actions(ui: &mut egui::Ui) {
+    let used = ui.cursor().min.x - ui.min_rect().min.x;
+    ui.add_space((ACTIONS_AT - used).max(0.0));
+}
+
+/// Why? on a role's row, where the caller answers it (FEAT-0246).
+fn why_button(ui: &mut egui::Ui, cx: &Cx<'_>, role: &Role, why: &mut Option<&mut Option<Role>>) {
+    if let Some(asked) = why
+        && form::button(ui, cx.theme, ph::QUESTION, &cx.t("idm-why"))
+            .on_hover_text(cx.t("idm-why-tip"))
+            .clicked()
+    {
+        **asked = Some(role.clone());
+    }
+}
+
 /// The subject's mappings as rows: realm roles, then each client's, each
 /// with Unassign; with `effective`, the inherited ones too, marked and
-/// without Unassign. Returns the Unassign asked for.
+/// without Unassign. Returns the Unassign asked for; `why` takes the role
+/// whose Why? was pressed.
+#[allow(clippy::too_many_arguments)] // one table, drawn for three tabs
 pub fn mapping_rows(
     ui: &mut egui::Ui,
     cx: &mut Cx<'_>,
@@ -52,6 +83,7 @@ pub fn mapping_rows(
     m: &RoleMappings,
     effective: Option<&Effective<'_>>,
     may: &Result<(), String>,
+    mut why: Option<&mut Option<Role>>,
 ) -> Option<WriteReq> {
     let theme = cx.theme;
     let mut unassign: Option<(Option<ObjRef>, Role)> = None;
@@ -104,13 +136,15 @@ pub fn mapping_rows(
         form::centred_row(ui, |ui| {
             ui.label(egui::RichText::new(realm_glyph).color(realm_colour));
             ui.label(&r.name);
+            to_actions(ui);
+            why_button(ui, cx, r, &mut why);
             if write_button(ui, theme, may, true, ph::X, &cx.t("idm-unassign"), "") {
                 unassign = Some((None, r.clone()));
             }
         });
         ui.add_space(form::ROW_GAP / 2.0);
     }
-    inherited_rows(ui, cx, realm_glyph, &inherited);
+    inherited_rows(ui, cx, realm_glyph, &inherited, &mut why);
     for c in &m.clients {
         ui.add_space(form::ROW_GAP);
         form::subsection(ui, theme, &c.client);
@@ -119,6 +153,8 @@ pub fn mapping_rows(
             form::centred_row(ui, |ui| {
                 ui.label(egui::RichText::new(client_glyph).color(client_colour));
                 ui.label(&r.name);
+                to_actions(ui);
+                why_button(ui, cx, r, &mut why);
                 if write_button(ui, theme, may, true, ph::X, &cx.t("idm-unassign"), "") {
                     unassign = Some((Some(ObjRef::new(&c.id, &c.client)), r.clone()));
                 }
@@ -126,7 +162,7 @@ pub fn mapping_rows(
             ui.add_space(form::ROW_GAP / 2.0);
         }
         if let Some((_, _, extra)) = inherited_clients.iter().find(|(id, _, _)| *id == c.id) {
-            inherited_rows(ui, cx, client_glyph, extra);
+            inherited_rows(ui, cx, client_glyph, extra, &mut why);
         }
     }
     // Clients the subject holds roles of only through composites or groups.
@@ -137,7 +173,7 @@ pub fn mapping_rows(
         ui.add_space(form::ROW_GAP);
         form::subsection(ui, theme, client);
         ui.add_space(form::ROW_GAP / 2.0);
-        inherited_rows(ui, cx, client_glyph, extra);
+        inherited_rows(ui, cx, client_glyph, extra, &mut why);
     }
     let (client, role) = unassign?;
     let (realm, who2) = (cx.realm.to_string(), who.clone());

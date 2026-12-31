@@ -265,7 +265,9 @@ impl ViewsTab {
                 .changed();
             ui.add_space(form::OPTION_GAP);
             hs_ui::toolbar::label(ui, s.t("nosql-limit"));
-            ui.add(egui::DragValue::new(&mut self.query.limit).range(1..=1_000));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut self.query.limit).range(1..=1_000),
+            ));
         });
         // Anything but the two below starts at the first page.
         if run {
@@ -396,7 +398,7 @@ impl ViewsTab {
             theme,
             columns: &columns,
             rows: &self.rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("nosql-copy-row"),
             built_in_menu: true,

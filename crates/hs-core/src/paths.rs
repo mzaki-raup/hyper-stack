@@ -107,6 +107,10 @@ impl DataDir {
     pub fn vault_file(&self) -> PathBuf {
         self.root.join("vault.hsv")
     }
+    /// The audit log's months (`hs_core::audit`).
+    pub fn audit_dir(&self) -> PathBuf {
+        self.root.join("audit")
+    }
     pub fn known_hosts_file(&self) -> PathBuf {
         self.root.join("known_hosts")
     }

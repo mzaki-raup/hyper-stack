@@ -450,6 +450,8 @@ the bench's seeded sample set.
 | `email.mark-unread` | — | Email: Mark Unread |
 | `email.browser` | — | Email: Open in Browser |
 | `email.save` | — | Email: Save Message as .eml… |
+| `email.compare` | Ctrl+Alt+Shift+F12 | Email: Compare Message… |
+| `email.width` | Ctrl+Alt+Shift+W | Email: Width View |
 | `email.add` | — | Email: Add Mail Server… |
 | `email.ai` | — | Email: AI Assistant |
 
@@ -687,3 +689,56 @@ lets writes through (a protected server keeps the flag as it was). Both
 kinds are in Settings → Email with their default addresses (`:5000`,
 `:9000`), Test Connection with their versions, the launcher and the marks
 (an envelope in smtp4dev's blue and Inbucket's orange).
+
+## Addendum (2026-12-29): compare two messages (FEAT-0241)
+
+**Compare** in a message's action row puts it beside another message of
+the list's page.
+
+- **Headers** are compared by name (a second `Received` with the second).
+- **Links** are named by their address without the query, so a changed
+  token is one changed link and a new page an added one.
+- **The text** is compared by line; a message with no text part by the
+  text of its HTML.
+- The other message is read from the mail server when it is picked, which
+  marks it read on Mailpit as opening it does. Nothing the messages link
+  to is loaded, pictures included.
+- `email.compare` is Ctrl+Alt+Shift+F12.
+
+## Addendum (2026-12-30): the width view (FEAT-0241, ADR-046)
+
+The owner's decision: "Build it, all blocked. Draws it with scripts,
+forms, links and everything remote blocked." It changes §10 item 3 for
+this view only; the preview stays cleaned text with pictures.
+
+**Width View** in the HTML tab (`email.width`, Ctrl+Alt+Shift+W) shows
+the mail's own HTML in place of the preview, at **Phone** (375 px) or
+**Desktop** (1024 px). It is off for every message when it is opened and
+is not remembered. A column narrower than the width shows the page
+smaller, so the mail's own width rules still answer for the width chosen.
+The table of From, To and Date is left out while it is on, for the room.
+
+| Shown | Not shown |
+|---|---|
+| the layout, colours and text; styles written in the mail | style sheets and fonts of the web |
+| pictures that came with the mail (`cid:`, `data:`) | pictures of the web: an empty box, also after Load Remote Images |
+
+**What stops the rest,** each layer on its own (docs/06):
+
+1. **The page's policy** (`width::POLICY`, sent with every answer): a
+   sandbox with nothing allowed and `default-src 'none'`. No script, form,
+   frame, new window, download or fetch.
+2. **The view:** scripts are off, it goes to the mail's one address and to
+   no other (a link does nothing; links are opened from the Links list),
+   new windows and downloads are refused, no context menu, and the
+   keyboard stays with the app.
+3. **Its browser process:** started without a way to a network, in a
+   folder of its own (`HyperStackData/cache/mail-view`) and in private
+   mode, apart from the Browser activity. The folder is cleared before the
+   first view of a run.
+
+A picture is served by what its bytes are, never by the type the mail
+gives it. The mail is in memory only. The view is made on the first press,
+which holds the window as a new page of the Browser does, and ended half a
+minute after it was last seen. It is hidden under menus and dialogs. Where
+there is no web view (Linux, macOS, no WebView2) the tab says so.

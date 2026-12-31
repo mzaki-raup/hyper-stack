@@ -90,7 +90,7 @@ Open, Edit, Delete (confirmed, CR-0067).
   assistant hard right through `toolbar::hard_right`.
 - **Left browse column** — resizable, hideable, keyboard-navigable, never
   narrower than its widest section name: a filter field, then the tree of
-  §4.2 (Pipelines, Workflows, Metadata, Variables), folders first then
+  §4.2 (Pipelines, Workflows, Metadata, Variables, Tables), folders first then
   items by name, each with its kind's coloured picture (Material pictures
   when on, CR-0068).
 - **Right: the item page** — a structured header (the item's picture and
@@ -149,7 +149,7 @@ A project is added by path; there is no server and no credential (§5).
   name** (CR-0038) — the Redis key tree is the model.
 - **Metadata** has a child per kind that exists (Connections, Run
   Configurations, Datasets, Unit Tests) with its count; **Variables** is
-  a leaf with its count.
+  a leaf with its count, and so is **Tables** (§4.6a).
 - Each row carries its kind's coloured picture from `hs_ui::fileicons`
   when `material_icons(etl)` is on, else a coloured glyph (CR-0065,
   CR-0068). A pipeline and a workflow have distinct pictures, the same
@@ -380,6 +380,36 @@ clicked row's detail below it. A value in Hop's encoded form is dropped
 when the file is read, whatever the variable's name: the table and the
 detail say *Not shown*, a field's hover says so too, and nothing puts it
 into a host or a port for Open in Database.
+
+### 4.6a Tables (FEAT-0247, 2026-12-30)
+
+**Tables**, the last section of the tree (and *ETL: Tables*), lists every
+database table the project's files name: the table, the connection, how many
+transforms and actions read it and how many write it. A clicked table lists
+them below with their file and whether each reads, writes or does both; a
+double-click opens the file on its canvas with that one selected.
+
+- **Where a name comes from:** the tags Hop's own classes write, by type.
+  Schema and table: Table Output, the bulk loaders, Dimension and
+  Combination Lookup, and inside `<lookup>` Insert/Update, Update, Delete,
+  Synchronize After Merge and Database Lookup; the actions Truncate Tables,
+  Table Exists, Columns Exist, Wait for SQL and Evaluate Table Content.
+  SQL: Table Input, Database Join, Execute SQL, the SQL action, and the last
+  two actions' own SQL.
+- **SQL** is not parsed as a language: the names after `FROM`, `JOIN`,
+  `INTO`, `UPDATE`, `TRUNCATE`, `CREATE TABLE` and the like are taken,
+  outside comments, texts and calls; a `WITH` query's own name is no table.
+- **Variables** the project sets are put in; one it does not set stays as
+  `${NAME}`, and a secret one is never put in (§6).
+- **What is not known is said:** *Not Read (n)* lists each transform, action
+  or file whose tables could not be told, with why: the name comes from a
+  row's field, the SQL from a file, the tables from an earlier result, the
+  type has a connection but is not one read here, or the file is unreadable.
+- A name is one table whatever its case; the same name on two connections
+  is two, and `orders` and `sales.orders` are two, as only the server knows
+  the default schema.
+- It is worked out in the walk's Job from the same reading as the outline,
+  and nothing is asked of a database.
 
 ### 4.7 What every page has
 
@@ -770,6 +800,7 @@ on answers recorded from the 2.20.0 bench server
 | `etl.refresh` | `F5` (`run.alt`) | ETL: Refresh |
 | `etl.search` | `Ctrl+Alt+H` | ETL: Search… |
 | `etl.browse` | `Ctrl+Alt+Shift+H` | ETL: Show or Hide Browse |
+| `etl.tables` | `Ctrl+Alt+Shift+0` | ETL: Tables |
 | `etl.editor` | — | ETL: Open in Editor |
 | `etl.copy-path` | — | ETL: Copy Path |
 | `etl.database` | — | ETL: Open in Database |

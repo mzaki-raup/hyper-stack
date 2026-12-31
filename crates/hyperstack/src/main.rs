@@ -9,10 +9,12 @@ mod api_runner_tests;
 #[cfg(test)]
 mod api_tests;
 mod app;
+mod away;
 mod bootstrap;
 mod browser_host;
 #[cfg(test)]
 mod columns_tests;
+mod compare_ui;
 mod conn_test;
 mod credentials;
 #[cfg(test)]
@@ -25,19 +27,26 @@ mod drops_tests;
 mod editor_tests;
 #[cfg(test)]
 mod graphics_tests;
+mod health;
 #[cfg(test)]
 mod idm_tests;
 mod launcher;
 #[cfg(test)]
 mod logs_tests;
+mod mail_view;
+#[cfg(test)]
+mod many_tests;
 #[cfg(test)]
 mod nosql_tests;
+#[cfg(test)]
+mod runbook_tests;
 mod saved;
 #[cfg(test)]
 mod saved_tests;
 mod saver;
 mod self_test;
 mod settings_ai;
+mod settings_audit;
 #[cfg(test)]
 mod settings_tests;
 mod settings_ui;
@@ -47,7 +56,12 @@ mod stall_tests;
 mod tabspace;
 #[cfg(test)]
 mod tabspace_tests;
+mod timeline_ui;
 mod tools;
+#[cfg(test)]
+mod tracker_tests;
+#[cfg(test)]
+mod undo_tests;
 mod vault_work;
 mod window_state;
 

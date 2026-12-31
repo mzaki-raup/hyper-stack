@@ -11,7 +11,7 @@ use tokio::sync::watch;
 
 use crate::couch::{CouchStore, encode_id};
 use crate::replication::Replication;
-use crate::runner::{Load, Shared, cancellable, is_cancel};
+use crate::runner::{Load, Noted, Shared, Write, cancellable, is_cancel};
 use crate::store::{Error, Result};
 use crate::views::{Design, ViewPage, ViewQuery};
 
@@ -64,6 +64,36 @@ pub enum CouchCmd {
     },
 }
 
+impl CouchCmd {
+    /// What this writes, for the audit log. A replication's document holds
+    /// passwords: only its id is named.
+    pub(crate) fn written(&self) -> Option<Write> {
+        let (verb, target) = match self {
+            CouchCmd::Replicate(doc) => (
+                "start replication",
+                doc.0["_id"].as_str().unwrap_or_default().to_string(),
+            ),
+            CouchCmd::StopReplication { doc_id } => ("stop replication", doc_id.clone()),
+            CouchCmd::SaveDesign {
+                db, design, doc, ..
+            } => (
+                if doc.is_some() {
+                    "save design"
+                } else {
+                    "delete design"
+                },
+                format!("{db}/_design/{design}"),
+            ),
+            _ => return None,
+        };
+        Some(Write {
+            verb,
+            target,
+            detail: String::new(),
+        })
+    }
+}
+
 /// What the tabs read each frame.
 #[derive(Default)]
 pub struct CouchShared {
@@ -91,11 +121,12 @@ pub struct CouchShared {
     pub stopped: Option<std::result::Result<(), String>>,
 }
 
-pub async fn serve(
+pub(crate) async fn serve(
     cmd: CouchCmd,
     store: &mut CouchStore,
     shared: &Arc<Mutex<Shared>>,
     cancel: &mut watch::Receiver<u64>,
+    noted: &Noted<'_>,
 ) {
     match cmd {
         CouchCmd::Replications => {
@@ -105,6 +136,7 @@ pub async fn serve(
         CouchCmd::Replicate(doc) => {
             shared.lock().couch.starting = true;
             let r = store.replicate(&doc.0).await;
+            noted.done(&r);
             let list = store.replications().await;
             {
                 let mut sh = shared.lock();
@@ -118,6 +150,7 @@ pub async fn serve(
         }
         CouchCmd::StopReplication { doc_id } => {
             let r = store.stop_replication(&doc_id).await;
+            noted.done(&r);
             let list = store.replications().await;
             shared.lock().couch.stopped = Some(r.map_err(|e| e.to_string()));
             put_replications(shared, list);

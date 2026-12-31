@@ -11,5 +11,6 @@ pub mod profile;
 pub mod provider;
 pub mod runner;
 pub mod ui;
+pub mod why;
 
 pub use ui::{DESCRIPTOR, IdmFactory};

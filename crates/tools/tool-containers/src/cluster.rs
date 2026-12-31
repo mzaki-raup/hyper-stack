@@ -603,6 +603,15 @@ impl Verb {
         }
     }
 
+    /// The verb and its number, as the audit log keeps them.
+    pub fn words(&self) -> (&'static str, String) {
+        match self {
+            Verb::Restart => ("restart", String::new()),
+            Verb::Scale(n) => ("scale", format!("to {n}")),
+            Verb::Delete => ("delete", String::new()),
+        }
+    }
+
     /// Whether this needs to be confirmed first.
     ///
     /// Scale is in here with Delete on purpose: scaling to zero takes a

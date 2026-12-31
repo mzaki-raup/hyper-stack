@@ -624,7 +624,9 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             form::row_hint(ui, theme, &s.t("dt-qr-correction-hint"));
             form::label(ui, &s.t("dt-qr-scale"));
             form::centred_row(ui, |ui| {
-                ui.add(egui::DragValue::new(&mut st.scale).range(1..=64));
+                ui.add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut st.scale).range(1..=64),
+                ));
                 ui.label(s.t("dt-qr-scale-unit"));
             });
             ui.end_row();

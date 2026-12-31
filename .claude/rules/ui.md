@@ -382,6 +382,16 @@ look for it in `crates/hs-ui/src/` first.
   columns, bars and foot panels left out as when maximized
   (`hs_ui::tabs::alone`, CR-0125); Snip This Tab shows the pane as it
   looks.
+- **What scrolls can be dragged, and a number turns with the wheel:** a
+  scroll area, a table and a dropdown's list scroll by pressing and
+  dragging with the mouse, up and down and sideways. One plugin does it
+  (`hs_ui::scroll::install`): nothing is set per area, and a widget that
+  takes drags itself (text to select, a grip, an edge, a canvas) keeps
+  them. The wheel over a slider or a number field changes it by a step;
+  a number field is drawn as `hs_ui::scroll::Wheel(egui::DragValue::..)`
+  and a slider by `form::slider` or in a `Wheel`, never bare, which a
+  test checks. A page scrolled by the wheel passes over the values that
+  come under the pointer (owner, 2026-12-29) (FEAT-0263).
 - **Scope of these rules:** every rule here applies to every pane,
   component, row, table and activity, not only the one it was found in.
   When the owner states a UI rule for one place that applies broadly, it
@@ -530,8 +540,11 @@ Each rule names the item that decided it, so the history is in `TASKS.md`.
   table with no header (CR-0028).
 - **Every table** has the header band (`table::header_band`, the surface
   fill and a rule under it), bold header text at `table::HEADER_TEXT`
-  (14.5) on a `table::HEADER_HEIGHT` (34) row, data rows
-  `table::ROW_HEIGHT` (26) tall (editable rows `table::edit_row_height`),
+  (14.5) on a `table::header_height()` (34; 30 when rows are Compact)
+  row, data rows `table::row_height()` (26; 22 Compact) tall (editable
+  rows `table::edit_row_height`) - functions, not constants, since the
+  row density changes them (FEAT-0260); a tree row is `tree::row()` and
+  a list row `form::list_row_height()`, never a number of the tool's own,
   striped rows, and every cell laid out by `table::cell_layout()` - from
   the left, **vertically centred** in its row (CR-0028, CR-0046, CR-0061).
 - A table that scrolls on its own sits in `form::well`; a block of output

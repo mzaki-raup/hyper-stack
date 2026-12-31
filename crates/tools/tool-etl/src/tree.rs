@@ -21,16 +21,19 @@ pub enum Item {
     File(Kind),
     MetadataKind,
     Variables,
+    Tables,
 }
 
 /// What picking a row shows on the page: a file by its path from the
-/// project's folder, a metadata kind by its folder's name, or the variables.
+/// project's folder, a metadata kind by its folder's name, the variables, or
+/// the tables the files use.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Pick {
     File(String),
     Metadata(String),
     Variables,
+    Tables,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +162,19 @@ impl Tree {
         );
         tree.roots.push(variables);
         tree
+    }
+
+    /// The Tables leaf (§4.6a), last: what the walk's files use.
+    pub fn add_tables(&mut self, label: String, count: usize) {
+        let at = self.push(
+            None,
+            "t".into(),
+            label,
+            Item::Tables,
+            Some(count),
+            Some(Pick::Tables),
+        );
+        self.roots.push(at);
     }
 
     fn push(

@@ -152,6 +152,85 @@ pub struct Auth {
     pub service: String,
 }
 
+/// Whether `value` is exactly one reference into the vault.
+pub fn is_vault_ref(value: &str) -> bool {
+    hs_core::secrets::SecretRef::parse(value)
+        .is_some_and(|r| r.0.len() == 26 && r.0.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Whether `value`, of a secret field, is the secret itself: no reference
+/// into the vault and no `{{variable}}` (BUG-0205).
+fn is_typed(value: &str) -> bool {
+    let variable = value.contains("{{") && value.contains("}}");
+    !value.is_empty() && !variable && !is_vault_ref(value)
+}
+
+impl Auth {
+    fn secrets_mut(&mut self) -> [&mut String; 6] {
+        [
+            &mut self.password,
+            &mut self.token,
+            &mut self.value,
+            &mut self.client_secret,
+            &mut self.secret_key,
+            &mut self.session_token,
+        ]
+    }
+
+    /// The secrets typed here and not in the vault, whatever the kind: a
+    /// field another kind uses is saved too.
+    pub fn typed_secrets(&self) -> Vec<String> {
+        let mut own = self.clone();
+        let typed = own.secrets_mut().into_iter().filter(|v| is_typed(v));
+        typed.map(std::mem::take).collect()
+    }
+
+    /// This without them, for what is written to disk outside the vault.
+    pub fn without_typed(mut self) -> Self {
+        for v in self.secrets_mut() {
+            if is_typed(v) {
+                v.clear();
+            }
+        }
+        self
+    }
+
+    /// The vault entries this names, whatever the kind (BUG-0231).
+    pub fn vault_refs(&self) -> Vec<String> {
+        let mut own = self.clone();
+        let refs = own.secrets_mut().into_iter().filter(|v| is_vault_ref(v));
+        refs.map(std::mem::take).collect()
+    }
+
+    /// Move each typed secret into the vault and keep its reference.
+    /// `made` holds the entries of this save, so one token used by many
+    /// requests is one entry.
+    pub fn seal(
+        &mut self,
+        label: &str,
+        vault: &dyn hs_core::secrets::SecretStore,
+        made: &mut std::collections::HashMap<String, String>,
+    ) -> hs_core::secrets::Result<()> {
+        for v in self.secrets_mut() {
+            if !is_typed(v) {
+                continue;
+            }
+            let kept = match made.get(v.as_str()) {
+                Some(r) => r.clone(),
+                None => {
+                    let r = vault
+                        .create(label, &secrecy::SecretString::from(v.clone()))?
+                        .to_string_ref();
+                    made.insert(v.clone(), r.clone());
+                    r
+                }
+            };
+            *v = kept;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Request {
@@ -442,6 +521,18 @@ impl Item {
         }
     }
 
+    /// The vault entries this item and everything in it name (BUG-0231).
+    pub fn vault_refs(&self) -> Vec<String> {
+        match self {
+            Item::Request(r) => r.auth.vault_refs(),
+            Item::Folder(f) => {
+                let mut out = f.auth.vault_refs();
+                out.extend(f.items.iter().flat_map(Item::vault_refs));
+                out
+            }
+        }
+    }
+
     /// The ids of every request this item is or holds, so deleting a
     /// folder can close each of its requests' tabs (BUG-0139).
     pub fn request_ids(&self) -> Vec<String> {
@@ -684,6 +775,69 @@ impl Collection {
             })
     }
 
+    /// Every Auth of the collection, with the name of what holds it.
+    fn each_auth(&mut self, f: &mut dyn FnMut(&str, &mut Auth)) {
+        fn walk(items: &mut [Item], f: &mut dyn FnMut(&str, &mut Auth)) {
+            for it in items {
+                match it {
+                    Item::Request(r) => f(&r.name, &mut r.auth),
+                    Item::Folder(d) => {
+                        f(&d.name, &mut d.auth);
+                        walk(&mut d.items, f);
+                    }
+                }
+            }
+        }
+        f(&self.name, &mut self.auth);
+        walk(&mut self.items, f);
+    }
+
+    fn typed_secrets(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.clone()
+            .each_auth(&mut |_, a| out.extend(a.typed_secrets()));
+        out
+    }
+
+    /// The vault entries anything in the collection names (BUG-0231).
+    pub fn vault_refs(&self) -> Vec<String> {
+        let mut out = self.auth.vault_refs();
+        out.extend(self.items.iter().flat_map(Item::vault_refs));
+        out
+    }
+
+    /// Before a save: move what was typed into Auth to the vault, and say
+    /// how many secrets went there (BUG-0205). With the vault locked it is
+    /// an error, unless the file in `dir` has these secrets already: a
+    /// rename must not wait for the vault, and adds nothing to the file.
+    pub fn seal(
+        &mut self,
+        dir: &Path,
+        vault: &dyn hs_core::secrets::SecretStore,
+    ) -> hs_core::secrets::Result<usize> {
+        let typed = self.typed_secrets();
+        if typed.is_empty() {
+            return Ok(0);
+        }
+        if vault.is_locked() {
+            let there = hs_core::storage::read_json::<Collection>(&Self::path(dir, &self.id))
+                .map(|c| c.typed_secrets())
+                .unwrap_or_default();
+            return match typed.iter().all(|t| there.contains(t)) {
+                true => Ok(0),
+                false => Err(hs_core::secrets::SecretError::Locked),
+            };
+        }
+        let mut made = std::collections::HashMap::new();
+        let mut done = Ok(());
+        self.each_auth(&mut |name, a| {
+            if done.is_ok() {
+                done = a.seal(&format!("API: {name}"), vault, &mut made);
+            }
+        });
+        done.map(|()| made.len())
+    }
+
     pub fn save(&self, dir: &Path) -> hs_core::storage::Result<()> {
         std::fs::create_dir_all(dir).map_err(|e| hs_core::storage::StorageError::Io {
             path: dir.display().to_string(),
@@ -839,6 +993,29 @@ impl Collection {
         walk(&mut self.items, id)
     }
 
+    /// [`Collection::remove`], and where the item was: the folder it sat
+    /// in (`None`: the root) and its row there, for
+    /// [`Collection::insert_at`] to put it back (FEAT-0262).
+    pub fn remove_at(&mut self, id: &str) -> Option<(Option<String>, usize, Item)> {
+        let parent = self.parent_folder_of(id)?;
+        let items = self.items_mut(parent.as_deref())?;
+        let index = items.iter().position(|it| it.id() == id)?;
+        Some((parent, index, items.remove(index)))
+    }
+
+    /// Put `item` in the folder `parent` (`None`: the root) at row
+    /// `index`, or at its end when the folder has fewer rows now. False
+    /// when the folder is gone.
+    pub fn insert_at(&mut self, parent: Option<&str>, index: usize, item: Item) -> bool {
+        match self.items_mut(parent) {
+            Some(items) => {
+                items.insert(index.min(items.len()), item);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// How many requests the tree holds (no allocation).
     pub fn request_count(&self) -> usize {
         fn walk(items: &[Item]) -> usize {
@@ -893,6 +1070,14 @@ pub struct HistoryEntry {
     pub request: Request,
 }
 
+impl HistoryEntry {
+    /// The entry without the secrets typed into Auth.
+    pub fn without_typed(mut self) -> Self {
+        self.request.auth = self.request.auth.without_typed();
+        self
+    }
+}
+
 impl Default for HistoryEntry {
     fn default() -> Self {
         Self {
@@ -913,6 +1098,9 @@ pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
     let mut out: Vec<HistoryEntry> = text
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
+        // An entry written before BUG-0205 may hold a typed secret: it is
+        // not shown, and is gone from the file at the next write.
+        .map(HistoryEntry::without_typed)
         .collect();
     if out.len() > max {
         out.drain(..out.len() - max);
@@ -1041,6 +1229,51 @@ fn short_id() -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// FEAT-0262: what `remove_at` takes out, `insert_at` puts back in
+    /// the same folder and the same row.
+    #[test]
+    fn a_removed_item_goes_back_to_its_folder_and_row() {
+        use super::{Collection, Folder, Item, Request};
+        let req = |name: &str| {
+            Item::Request(Request {
+                name: name.into(),
+                ..Default::default()
+            })
+        };
+        let get_item = req("Get");
+        let get = get_item.id().to_string();
+        let folder = Folder {
+            name: "Orders".into(),
+            items: vec![req("List"), get_item, req("Delete")],
+            ..Default::default()
+        };
+        let folder_id = folder.id.clone();
+        let mut c = Collection {
+            items: vec![req("Ping"), Item::Folder(folder)],
+            ..Default::default()
+        };
+        let before = c.clone();
+
+        let (parent, index, item) = c.remove_at(&get).expect("it is there");
+        assert_eq!(parent.as_deref(), Some(folder_id.as_str()));
+        assert_eq!(index, 1);
+        assert!(c.find(&get).is_none());
+        assert!(c.insert_at(parent.as_deref(), index, item));
+        assert_eq!(c, before, "the tree is as it was");
+
+        // A whole folder, from the root.
+        let (parent, index, item) = c.remove_at(&folder_id).expect("it is there");
+        assert_eq!((parent.as_deref(), index), (None, 1));
+        assert!(c.insert_at(None, index, item));
+        assert_eq!(c, before);
+
+        // A folder that is gone takes nothing; a row past the end is the end.
+        let (_, _, item) = c.remove_at(&get).unwrap();
+        assert!(!c.insert_at(Some("no-such-folder"), 0, item.clone()));
+        assert!(c.insert_at(None, 99, item));
+        assert_eq!(c.items.last().map(Item::name), Some("Get"));
+    }
 
     #[test]
     fn a_duplicated_folder_gets_new_ids_all_the_way_down() {
@@ -1271,5 +1504,80 @@ mod tests {
         assert!(load_history(&h, 10).is_empty());
         // Clearing an already empty history is not an error.
         clear_history(&h).unwrap();
+    }
+
+    /// BUG-0205: what is typed into Auth goes to the vault at a save, and
+    /// neither the collection's file nor the history holds it.
+    #[test]
+    fn a_typed_secret_is_kept_in_the_vault_only() {
+        use hs_core::secrets::{KdfParams, SecretError, SecretStore, VaultStore};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("collections");
+        let vault = VaultStore::new(&tmp.path().join("v.hsv"), KdfParams::FAST);
+        vault
+            .initialize(&secrecy::SecretString::from("master".to_string()))
+            .unwrap();
+        let typed = "typed-in-auth-5521";
+        let request = |name: &str| Request {
+            name: name.into(),
+            auth: Auth {
+                kind: AuthKind::Bearer,
+                token: typed.into(),
+                password: "{{password}}".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut c = Collection {
+            items: vec![
+                Item::Request(request("a")),
+                Item::Folder(Folder {
+                    items: vec![Item::Request(request("b"))],
+                    ..Default::default()
+                }),
+            ],
+            ..Default::default()
+        };
+        vault.lock();
+        assert!(matches!(c.seal(&dir, &vault), Err(SecretError::Locked)));
+        // A file from before holds it: a rename need not wait for the vault.
+        c.save(&dir).unwrap();
+        c.name = "renamed".into();
+        assert_eq!(c.seal(&dir, &vault).unwrap(), 0);
+        vault
+            .unlock(&secrecy::SecretString::from("master".to_string()))
+            .unwrap();
+        assert_eq!(c.seal(&dir, &vault).unwrap(), 1, "one token, one entry");
+        c.save(&dir).unwrap();
+        let first = c.requests()[0].1.clone();
+        assert!(is_vault_ref(&first.auth.token));
+        assert_eq!(first.auth.password, "{{password}}");
+        // A send before any save, and an entry of an older version.
+        let history = tmp.path().join("history.jsonl");
+        let entry = HistoryEntry {
+            request: request("a"),
+            ..Default::default()
+        };
+        std::fs::write(&history, serde_json::to_string(&entry).unwrap() + "\n").unwrap();
+        append_history(&history, &entry.without_typed(), 10);
+        assert_eq!(load_history(&history, 10).len(), 2);
+        for file in walk_files(tmp.path()) {
+            let bytes = std::fs::read(&file).unwrap();
+            let found = bytes.windows(typed.len()).any(|w| w == typed.as_bytes());
+            assert!(!found, "{} holds the secret", file.display());
+        }
+    }
+
+    fn walk_files(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                out.extend(walk_files(&p));
+            } else {
+                out.push(p);
+            }
+        }
+        out
     }
 }

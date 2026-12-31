@@ -532,6 +532,86 @@ fn a_tab_open_before_its_environment_was_protected_refuses_its_writes() {
     assert!(ran, "the INSERT runs once the environment is not protected");
 }
 
+/// Run `sql` in the tab as Run does, and wait until `done`.
+fn run_until(h: &mut Harness<'_, Tab<'_>>, sql_done: &mut dyn FnMut() -> bool) -> bool {
+    for _ in 0..200 {
+        h.state_mut().command = Some("db.run_script".into());
+        h.step();
+        std::thread::sleep(Duration::from_millis(50));
+        if sql_done() {
+            return true;
+        }
+    }
+    false
+}
+
+/// FEAT-0228: a write is in the audit log with its connection, a read is
+/// not, a write a protected environment refuses is there as refused, and
+/// none of the three leaves its value in the log's folder.
+#[test]
+fn the_audit_log_has_the_writes_and_the_refusals_and_no_value() {
+    use hs_core::audit::Outcome;
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("shop.db");
+    make_db(&db, true);
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let p = profile("shop", &db);
+    let id = p.id.clone();
+    s.connections.write().upsert(p).unwrap();
+    let records = || s.audit.read().expect("the log reads").0;
+
+    let read = "SELECT * FROM customers WHERE email = 'hunter22@x'";
+    let mut h = harness_with_sql(s, id.clone(), read);
+    pump(&mut h, "the connection", |h| {
+        h.state().tool.current_connection().is_some()
+    });
+    let mut frames = 0;
+    run_until(&mut h, &mut || {
+        frames += 1;
+        frames > 20
+    });
+    assert_eq!(records(), [], "a read is not recorded");
+    drop(h);
+
+    let write = "INSERT INTO customers (email) VALUES ('hunter22@x')";
+    let mut h = harness_with_sql(s, id.clone(), write);
+    pump(&mut h, "the connection", |h| {
+        h.state().tool.current_connection().is_some()
+    });
+    assert!(run_until(&mut h, &mut || !records().is_empty()));
+    let r = records().remove(0);
+    assert_eq!((r.verb.as_str(), r.outcome), ("insert", Outcome::Ok));
+    assert_eq!((r.tool.as_str(), r.connection.as_str()), ("db", "shop"));
+    assert_eq!(r.connection_id, id);
+    assert_eq!(r.detail, "INSERT INTO customers (email) VALUES (?)");
+
+    let prod = protected_env(s, "PROD");
+    s.environments.write().active = Some(prod);
+    let refused = || {
+        records()
+            .into_iter()
+            .find(|r| r.outcome == Outcome::Refused)
+    };
+    assert!(run_until(&mut h, &mut || refused().is_some()));
+    let r = refused().expect("just seen");
+    assert_eq!((r.environment.as_str(), r.protected), ("PROD", true));
+    assert_eq!(r.detail, "INSERT INTO customers (email) VALUES (?)");
+
+    let mut files = vec![s.audit.dir().to_path_buf()];
+    let mut seen = 0;
+    while let Some(at) = files.pop() {
+        if at.is_dir() {
+            files.extend(std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path()));
+        } else {
+            seen += 1;
+            let text = String::from_utf8_lossy(&std::fs::read(&at).unwrap()).into_owned();
+            assert!(!text.contains("hunter22"), "{}: {text}", at.display());
+        }
+    }
+    assert!(seen > 0, "the audit folder has its file");
+}
+
 /// BUG-0108: Allow Writes is given for one connection. A saved query of
 /// another connection opened in the tab reconnects it there, locked.
 #[test]
@@ -706,10 +786,140 @@ fn a_result_is_dragged_by_its_cells_and_its_row_numbers() {
         serde_json::json!({ "id": 2, "email": "b@x" })
     );
 
-    let top = h.get_by_label("a@x").rect().center().y - hs_ui::table::HEADER_HEIGHT;
+    let top = h.get_by_label("a@x").rect().center().y - hs_ui::table::header_height();
     let (body, json) = drag(&mut h, egui::pos2(gutter.x, top)).expect("every row");
     assert!(json);
     let rows: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(rows.as_array().map(Vec::len), Some(2));
     assert_eq!(rows[0]["email"], "a@x");
+}
+
+/// FEAT-0243: a pinned result is compared with the next run by the table's
+/// key, stays with its query tab, and none of its rows reach the disk.
+#[test]
+fn a_pinned_result_is_compared_with_the_next_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("pin.db");
+    make_db(&file, false);
+    let insert = |from: i64, to: i64| {
+        (from..=to)
+            .map(|i| format!("INSERT INTO customers (id, email) VALUES ({i}, 'pinned{i}@x')"))
+            .collect::<Vec<_>>()
+    };
+    let rows = insert(8, 11);
+    seed(&file, &rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let p = profile("pin", &file);
+    let id = p.id.clone();
+    s.connections.write().upsert(p).unwrap();
+    let mut h = harness_with_sql(s, id, "SELECT * FROM customers ORDER BY id");
+    h.state_mut().toolbar = true;
+    // `step`, not `pump`: a spinner turns while a statement runs.
+    let until = |h: &mut Harness<'_, Tab<'_>>, text: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while h.query_all_by_label_contains(text).next().is_none() {
+            assert!(std::time::Instant::now() < deadline, "no {text:?}");
+            h.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Rows show before the run they come from has ended, and until then
+    // Run, Pin and another tab's results wait for it.
+    let ready = |h: &mut Harness<'_, Tab<'_>>| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !h
+            .query_all_by_label_contains("Run Script")
+            .any(|n| !n.accesskit_node().is_disabled())
+        {
+            assert!(std::time::Instant::now() < deadline, "still running");
+            h.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    ready(&mut h);
+    h.state_mut().command = Some("db.run_script".into());
+    until(&mut h, "pinned11@x");
+    ready(&mut h);
+    h.state_mut().command = Some("db.pin".into());
+    until(&mut h, "Pinned");
+
+    seed(
+        &file,
+        &[
+            "DELETE FROM customers WHERE id = 8",
+            "UPDATE customers SET email = 'other@x' WHERE id = 10",
+            "INSERT INTO customers (id, email) VALUES (12, 'late@x')",
+        ],
+    );
+    h.state_mut().command = Some("db.run_script".into());
+    until(&mut h, "late@x");
+    ready(&mut h);
+    until(&mut h, "Compare to Pinned");
+    h.state_mut().command = Some("db.compare_pinned".into());
+    until(&mut h, "1 added, 1 removed, 1 changed, 2 the same.");
+    until(&mut h, "email: pinned10@x → other@x");
+
+    // Another query tab has none; the pin is there on the way back.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "New Query")
+        .click();
+    h.step();
+    h.step();
+    assert!(h.query_all_by_label_contains("1 added").next().is_none());
+
+    let kept: String = crate::settings_tests::files_under(&tmp.path().join("data"))
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .collect();
+    assert!(!kept.contains("pinned10@x"), "a row is not on the disk");
+}
+
+/// Every query tab's unsaved text comes back after a restart, not only the
+/// front one's; a layout from before keeps its one text in front (BUG-0224).
+#[test]
+fn three_unsaved_query_tabs_come_back_with_their_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let texts = |v: &serde_json::Value| -> Vec<String> {
+        v["texts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|t| t.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let before = serde_json::json!({
+        "queries": [null, null, null],
+        "active_query": 1,
+        "texts": ["SELECT 1;", "SELECT 2;", "SELECT 3;"],
+    });
+    let first = tool_db::DbFactory.create(s, Some(before)).save_state();
+    assert_eq!(texts(&first), ["SELECT 1;", "SELECT 2;", "SELECT 3;"]);
+    assert_eq!(first["sql"], "SELECT 2;", "the front tab's text");
+    // Over a second restart too: what was written is what is read.
+    let second = tool_db::DbFactory.create(s, Some(first)).save_state();
+    assert_eq!(texts(&second), ["SELECT 1;", "SELECT 2;", "SELECT 3;"]);
+
+    // A layout written before this kept one text, the front tab's.
+    let old = serde_json::json!({
+        "queries": [null, null],
+        "active_query": 1,
+        "sql": "SELECT 9;",
+    });
+    let got = tool_db::DbFactory.create(s, Some(old)).save_state();
+    assert_eq!(texts(&got), ["", "SELECT 9;"]);
+
+    // A text over the limit is not written; the tab comes back empty.
+    let big = "x".repeat(tool_db::KEPT_TEXT_MAX + 1);
+    let over = serde_json::json!({
+        "queries": [null, null],
+        "active_query": 0,
+        "texts": ["SELECT 1;", big],
+    });
+    let got = tool_db::DbFactory.create(s, Some(over)).save_state();
+    assert_eq!(texts(&got), ["SELECT 1;", ""]);
 }

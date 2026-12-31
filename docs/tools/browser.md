@@ -171,6 +171,10 @@ and enables them again the moment the field gives the keyboard up
 once, because the web view only has to win one message to take the
 keyboard back.
 
+The host takes the focus back only while HyperStack is the window in front.
+Behind another program it is without the focus too, and asking for it drew
+frame after frame for as long as the cursor was in any field (BUG-0217).
+
 One consequence worth knowing: while the address bar is focused the page is
 not clickable, so the first click on the page is the one that returns the
 keyboard to it and the second reaches the page. That is the same two-step
@@ -334,3 +338,36 @@ the wait before it starts; the hold itself is as long as before.
 A web view is not made ahead of time while the app is idle: one kept
 warm costs on the order of a hundred megabytes for a Browser that may
 never be opened in that run.
+
+## Addendum (2026-12-31): a page's requests, for the API client (FEAT-0257)
+
+**Whether the web view gives them** was looked at first. WebView2 does: the
+DevTools protocol can be asked inside the process
+(`CallDevToolsProtocolMethod`, `Network.enable`), with no debugging port, and
+names each request's method, address, headers and body, and the status it was
+answered with. Linux and macOS have no page area in this app yet; their web
+views (webkit2gtk, WKWebView) offer no such report, so this stays with
+WebView2.
+
+- **Requests** in the address bar's row (`browser.requests`, Ctrl+Alt+R)
+  opens a panel beside the page, in place of the favourite's or login's
+  editor. It lists the requests of the page in front from then on, newest
+  first: method, status and address, with a filter. What scripts ask for and
+  the forms a page sends are listed; *Every Request* adds the page, its
+  scripts, styles and pictures.
+- A picked request shows its headers and body under the list, a header that
+  names a secret masked. **Open in API Client**, or a double-click, opens the
+  same request in a new API tab: method, address, headers and body, without
+  the headers a client writes by itself (`Host`, `Content-Length`, `sec-*`).
+- **What is kept:** at most 500 requests and 32 MB, in memory, the oldest
+  going first, and only while the panel is open: closing it forgets them and
+  turns the report off, and a page that is not in front reports nothing.
+  Bodies over 1 MB and uploaded files are not passed on, which is said.
+- **Nothing is written to disk.** In the API client an `Authorization` header
+  (Bearer or Basic), or else the first header that names a secret, becomes
+  the request's Auth, which goes to the vault when it is saved. The values of
+  other such headers and cookies are left out, and named. Until it is saved
+  the request is in no tab state and not in History.
+- **Not there:** cookies (the web view does not name them here), requests of
+  a frame from another site or of a worker, WebSockets, and the answers'
+  bodies.

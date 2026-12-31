@@ -636,7 +636,7 @@ needed in `OpenRequest::Terminal`).
 
 ### A table's own measurements (2026-11-03, CR-0028)
 
-`hs_ui::table::ROW_HEIGHT` (26) and `HEADER_HEIGHT` (30) are the one pair
+`hs_ui::table::row_height()` (26) and `header_height()` (30; since CR-0046 34, and both a step shorter when rows are Compact, FEAT-0260) are the one pair
 of numbers a table is built from — the `DataTable` call sites and the
 Database result grid both take them, so a row is the same to read and
 the same to hit wherever it is drawn. A header is a **band**, not a
@@ -674,6 +674,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Shortcut | Action |
 |---|---|
 | Ctrl+T / Ctrl+W / Ctrl+Shift+T | new tab / close / reopen |
+| Ctrl+Alt+Shift+F5 | new note about the tab in front (docs/tools/scratchpad.md §8) |
 | Ctrl+Tab / Ctrl+Shift+Tab | the next / the previous tab of the activity in front, round the ends (Ctrl+PageDown / Ctrl+PageUp do the same) |
 | Alt+PageDown / Alt+PageUp | the next / the previous activity on the rail, round the ends |
 | Ctrl+1…9 | switch tabs |
@@ -686,6 +687,24 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+` | quick terminal in dock |
 | Ctrl+Shift+E | switch environment |
 | Ctrl+, | settings |
+| Ctrl+Alt+Shift+A | Settings → Audit Log ([06](06-security.md)) |
+| Ctrl+Alt+Shift+P | presentation mode on or off ([06](06-security.md) §7) |
+| Ctrl+Alt+Shift+L | check the active environment's connections, on Home |
+| Ctrl+Alt+Shift+T | compare two environments, on Home |
+| Ctrl+Alt+Shift+I | the incident timeline, on Home |
+| Ctrl+Alt+Shift+Enter | run a note's next step (Scratchpad) |
+| Ctrl+Alt+Shift+1 | run one command on many hosts (SSH) |
+| Ctrl+Alt+Shift+2 | the Patterns panel (Logs) |
+| Ctrl+Alt+Shift+3 | why the selected pod or container restarted (Containers) |
+| Ctrl+Alt+Shift+4 | compare the selected failed run with the last good one (Automation) |
+| Ctrl+Alt+Shift+5 | Local History of the open file (Editor) |
+| Ctrl+Shift+F10 | run the test at the cursor; Ctrl+Alt+Shift+T the file's, Ctrl+Shift+F9 the last ones again, Alt+4 the Tests panel (Editor) |
+| Ctrl+Alt+B | bisect; then Ctrl+Alt+G good, Ctrl+Alt+N bad, Ctrl+Alt+K skip, Ctrl+Alt+Shift+B stop (Git) |
+| Ctrl+Alt+S | start work on the issue (Tracker) |
+| Ctrl+Alt+R | the requests the page makes (Browser) |
+| Ctrl+Alt+D | draw the Compose project or namespace as a diagram (Containers) |
+| Ctrl+Alt+Q | toggle the row density, Comfortable or Compact |
+| Ctrl+Alt+Z | undo the last delete while its toast is up |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |
@@ -847,7 +866,8 @@ import/export) · Appearance (theme mode and the dark and light schemes,
 clickable swatches, interface font, tabs, activity rail order and labels)
 · Accessibility (Read Aloud through the OS voice, speech rate, reduce
 motion) · Workspace (name, logo, folder, environment compare and sync with
-another workspace) · Environments · Security · Terminal · Connections ·
+another workspace) · Environments · Security · Audit Log (what this app
+changed, and how long it is kept) · Terminal · Connections ·
 Editor · Browser (home page, blocking and script defaults, extra blocked
 hosts) · AI Assistant (providers, models, Cascade rounds; ADR-019) ·
 Shortcuts · About, which also holds **Updates** (installed version with sha/date/channel, channel, automatic
@@ -1826,3 +1846,256 @@ An item can be dragged out of one tool's tab and let go on another's.
 - A tool never names another: it says what it carries and what it takes,
   and the shell joins the two. A remote file is not dragged to another
   remote place; the transfer queue does that (docs/tools/s3.md).
+
+## Addendum (2026-12-29): notify when long work is done (FEAT-0231)
+
+Long work is left alone, and its end is easily missed from another window.
+
+- **What counts:** a job (docs/03 §5's `Jobs`), a Database run, and the bell
+  of a Terminal or SSH tab. Work counts from Settings → General → Behaviour
+  → Only After (10 s); a bell counts always, once per tab until the user is
+  back. What the user cancelled, and a server that was up until it was
+  stopped, do not count.
+- **When:** only while the HyperStack window is not in front. With it in
+  front, the tool shows its own end as before.
+- **What happens:** the taskbar button flashes until the window is in front
+  again, and the bell's list has a line saying what ended, how it went and
+  how long it took. The toasts of that time are shown on the way back, not
+  to an empty chair. A click on the line opens the tab it came from, or its
+  activity where the tab is closed or not known (a job names its tool only).
+- **How:** `Jobs` keeps what ended until the shell collects it
+  (`take_finished`), and a tool reports what is not a job with `report`. The
+  shell collects in eframe's `logic`, which runs for a minimised window too.
+  A bell is told from the thread that reads the shell, so a tab behind
+  another is heard.
+- **A command in a Terminal tab** counts as a job does, where the shell
+  marks its commands (FEAT-0248).
+- **Not covered:** a command in an SSH tab or in the Editor's own terminal
+  panel.
+
+## Addendum (2026-12-29): environment health on Home (FEAT-0232)
+
+Home has a board between the workspaces and the tools: a card for each
+connection of the active environment, and for each of none, which every
+environment shares. A kind with no server of its own (an API collection) has
+no card.
+
+- **A card** has the connection's own mark, its name and how it stands: Up
+  with the time the sign-in took, Slow from one second, Down with what the
+  server said, or what is missing (a locked vault, an unset variable). A
+  click opens it in its activity; a right-click checks it alone. The heading
+  counts each standing.
+- **A check is a real sign-in**, through the code behind Test Connection, so
+  none is made unasked. Check Now asks all of them, four at a time, with ten
+  seconds each. **Repeat** (Off, 1, 5 or 15 minutes; Off at first) asks again
+  only while Home is drawn, and only those that answered last time: a wrong
+  password is never sent again by itself, so the board cannot lock an
+  account.
+- **What it forgets:** another environment starts with an empty board, and
+  an edited connection counts as unchecked. Nothing is written to disk but
+  the Repeat setting.
+- Presentation mode masks the names and what the servers said.
+- **Check Environment Health** in the palette (Ctrl+Alt+Shift+L) goes to
+  Home and asks.
+
+## Addendum (2026-12-29): long lists of plain rows (BUG-0219)
+
+A list of rows of one height that is no table draws only the rows on screen:
+`hs_ui::table::visible_rows` where the list has the scroll area to itself,
+and `hs_ui::tree` leaves out what is off screen by itself.
+
+## Addendum (2026-12-29): compare two environments (FEAT-0233)
+
+**Compare** beside Check Now on Home, and **Compare Environments** in the
+palette, open a page in the Home tab: two environments side by side. The
+left one is the active environment, the right one the next in the list; both
+can be picked, and Swap turns them around. Only what differs is listed until
+**Show What Is the Same** is on.
+
+- **Variables** are what each environment ends up with: its own, its
+  parent's and the globals.
+- **Connections** are paired by kind and by name, with the environment's own
+  words left out (`Shop DB dev` and `Shop DB (Production)` are one pair). What
+  is left with one of a kind on either side is a pair as well. The fields are
+  compared with their variables filled in. A connection of no environment
+  belongs to both, and has a pair of its own when a field of it uses a
+  variable.
+- **Containers, Redis and queues** are read from the servers of each pair,
+  and only when **Read Servers** is pressed: each read is a sign-in, as with
+  Check Now. It is a job that can be stopped, four reads at a time and 30
+  seconds each. A Kubernetes workload, a Compose or Swarm service or a
+  container is compared by its image; a Redis key by its type, of the first
+  20,000 keys; a queue or topic by its settings, never by how many messages
+  wait in it.
+  A thing one side does not have is one line, whatever it is made of.
+- **Schemas** stay in Database, where the compare already is: a line's menu
+  opens its connection in either environment.
+
+What it says of a line: Same, Different, Only in one of the two, or Not
+Known, or No Answer. Not Known is for what cannot be told: the vault is locked, or a key
+is missing on a side whose scan stopped at the limit. A server that does not
+answer is an error in its pair's place, never an empty list.
+
+**Secrets:** a value from the vault, one whose name says it is a secret
+(`looks_secret`), one that carries such a part (`Password=…`, `?token=…`) and
+a sign-in inside an address are compared in memory
+and shown as "Secret" or `***`. No line, tooltip or copied row holds one.
+Every read is made read-only, whatever the connection allows.
+
+**How a tool answers:** it registers a `hs_core::compare::Comparer` on
+`Services`, as it does a `Searcher`. The shell asks by connection kind and
+knows no tool's store or driver.
+
+## Addendum (2026-12-29): incident timeline (FEAT-0235)
+
+**Timeline** beside Compare on Home, and **Incident Timeline** in the palette,
+open a page in the Home tab: a window of time and what happened in it.
+
+- **The window** is 15 minutes to 7 days long and ends now, or lies around a
+  moment typed as a date and a time (local). **Open Timeline Here** on a log
+  record, and in the palette, opens it around that record's time.
+- **The sources**, each a lane of its own colour:
+
+  | Source | Events | A click opens |
+  |---|---|---|
+  | Log Errors | ERROR and FATAL records of the open Logs tabs, by their own time | the record in its tab |
+  | Builds | runs that started in the window, of the 40 jobs that ran last | the server in Automation |
+  | Commits | commits of every branch of the repositories saved in Git, by when they were committed | the repository in Git |
+  | Containers | a cluster's events, once each at their last time with their count; an engine's start, die, oom and restart | the cluster or host |
+  | Audit Log | the writes this app sent or refused in this workspace | Settings → Audit Log |
+
+- **What is on this machine is read at once** (logs, commits, the audit log).
+  Servers wait for **Read Servers**, since each read is a sign-in, as with
+  Check Now; only those of the active environment and the shared ones are
+  asked. Another window is another question: they wait again. Reading is a
+  job that can be stopped, four places at a time and 30 seconds each.
+- **The strip** has a lane for each source: a tick is a slice of time with
+  something in it, taller with more, in the colour of the worst (yellow for
+  a warning, red for an error). Its tooltip counts; a click lists only that
+  slice, another click lists all.
+- **The list** is in order of time, narrowed by source, by *Only Errors and
+  Warnings* and by a filter. The chosen event shows its text whole below,
+  with **Open in Its Tool**; a double-click and the menu do the same.
+- A place that does not answer is a line with its reason, first in the list.
+  A place keeps its newest 2,000 events and the list draws the last 5,000;
+  the line under it says what was left out.
+
+What it cannot show: a log line without a time, a log that is not open, and
+what a server has forgotten (a cluster keeps its events for an hour unless it
+is told otherwise, an engine its last few hundred).
+
+**Guards:** every read is read-only. A text goes through the vault's
+redactor, and a log line through the workspace's masking rules too, before it
+is cut and shown. Nothing found is written down.
+
+**How a tool answers:** it registers a `hs_core::timeline::Source` on
+`Services`, as it does a `Searcher`: a list of places, each with a read of its
+own and whether it signs in. The shell knows no tool's store or driver.
+
+## Addendum (2026-12-29): drag to scroll, and the wheel over a value (FEAT-0263)
+
+- **Drag to scroll.** Pressing and dragging in anything that scrolls - a
+  page, a list, a table, a dropdown's list - moves its content with the
+  hand, in both directions where it scrolls both ways. Nothing is pressed
+  when the button is let go. A drag that leaves the area goes on scrolling
+  that area and no other.
+- **What keeps its own drag:** text that can be selected, a terminal, the
+  code editor, a canvas, sliders and number fields, scroll bars, the edge
+  of a column, a row that can be moved, cells picked by dragging.
+- **The wheel over a slider or a number field** changes the value by its own
+  step, up for more, within its range; the page stays. Ctrl and the wheel
+  still zoom.
+- **Scrolling a page never changes a setting:** a value that comes under the
+  pointer while the wheel scrolls is passed over until the pointer moves to
+  it and the wheel has rested.
+- **A dropdown does not turn with the wheel** while it is closed: choosing an
+  environment or a server by accident costs more than a click.
+
+## Addendum (2026-12-31): row density (FEAT-0260)
+
+- **Two densities.** Settings → Appearance → Row Density is Comfortable
+  (the default, the rows the app has always drawn) or Compact, which fits
+  more rows in the same pane. Toggle Row Density in the palette
+  (Ctrl+Alt+Q) switches between them.
+- **What it changes:** a table's data row (26 px, or 22), its header row
+  (34 or 30), an editable table's row (a field and 8 px of air, or 4), a
+  tree row (22 or 19) and a list row (34 or 28; with a subtitle 44 or 38).
+  Text sizes, field heights, the tab strips and the title bar stay as they
+  are: density is the air around a row, not the size of what is in it.
+- **One value.** `hs_ui::density` holds it for the window, and the shared
+  table, tree and list rows read their height from it
+  (`table::row_height()`, `table::header_height()`, `tree::row()`,
+  `form::list_row_height()`), so a screen has no row height of its own to
+  forget. A cell is centred on its row in both.
+- **Not everything is a shared row.** A row a tool paints by hand at a
+  height of its own (a log line, a key tree with badges, a card) keeps
+  that height until it is moved to the shared helpers.
+
+## Addendum (2026-12-31): Home's first-run guide (FEAT-0261)
+
+- **What it is.** A section at the top of Home, *Bring Your Work In*, with
+  one card for each thing that can be brought in from elsewhere: settings
+  (a settings bundle), SSH hosts (an OpenSSH config), a database (a new
+  connection, where a URL can be pasted), API collections (Postman,
+  Insomnia, Bruno, OpenAPI 3), an environment, and AWS profiles for S3.
+  Since FEAT-0264 also the database connections of DBeaver.
+- **When it shows.** Unasked, in a workspace that has no connection, until
+  Hide This Guide is clicked; that is remembered
+  (`general.guide_hidden`) and it is not shown unasked again. Show the
+  First-Run Guide in the palette brings it back at any time.
+- **It reads nothing first.** Drawing the guide looks for no file. A card
+  opens its importer, and the importer reads what is picked in it.
+- **SSH hosts** (also Import SSH Hosts From an OpenSSH Config… in the
+  palette): a file dialog, opened in the user's `.ssh` folder when there is
+  one; the file is read off the UI thread, at most 1 MiB and 2000 hosts;
+  the hosts not saved yet by name are listed by count in a confirmation,
+  and a yes saves each as an SSH connection. `HostName`, `User`, `Port`
+  and the first `IdentityFile` are taken, with OpenSSH's first-value-wins
+  rule and `Host *` defaults. A host with an identity file signs in with
+  that key, the others ask the agent. No password is in such a file and
+  none is imported. `ProxyJump` and `ProxyCommand` are not imported, and
+  the confirmation says how many hosts have one; `Match` blocks are passed
+  over and `Include` is not followed.
+- **A file with no hosts** says so in a toast, as does one whose hosts are
+  all saved already.
+- **DBeaver** (FEAT-0264; also Import Database Connections From DBeaver…
+  in the palette): a file dialog for a `data-sources.json`, read off the
+  UI thread, at most 4 MiB and 2000 connections. PostgreSQL, MySQL,
+  MariaDB, SQL Server, ClickHouse, DuckDB, SQLite, Oracle and Db2
+  connections not saved yet by name are counted in a confirmation, and a
+  yes saves each as a database connection in DBeaver's folder. DBeaver
+  keeps passwords encrypted in another file; that file is never opened
+  and no password is imported, which the confirmation says. Connections
+  of other engines are counted there and left out. A file that is not a
+  `data-sources.json`, one with no connection, and one whose connections
+  are all saved each say so in a toast.
+
+## Addendum (2026-12-31): undo a delete (FEAT-0262)
+
+- **What it is.** After a saved item is deleted, the toast that says so
+  has an Undo button for eight seconds. Undo Last Delete in the palette
+  (Ctrl+Alt+Z) is the same button from the keyboard.
+- **Which items:** a connection (Remove From List in a sidebar, Delete in
+  Settings → Connections), a Scratchpad note, and an API Client request,
+  folder or collection. A Scratchpad folder and the other kinds of saved
+  item are deleted as before, with no Undo.
+- **The confirmation stays.** Undo is a second chance, not the guard; each
+  delete still asks first, and its text now says Undo is offered.
+- **Back in its place:** a connection takes its old row; a note is written
+  with the text and the time it had, so it sorts where it did, and its pin
+  and links return; a request or folder returns to its folder and row (the
+  collection's root if that folder has been deleted since), a collection
+  to its file.
+- **Its tabs are not reopened.** They closed with the item, as BUG-0139
+  requires; Undo brings the item back, and it is opened like any other.
+- **A toast with a button takes the pointer;** the others still let a click
+  through to what is under them.
+- **A connection's secrets** stay in the vault while the toast is up, with
+  nothing on disk naming them, and are deleted when it goes, when the
+  workspace is switched or when the app closes, whichever is first. If the
+  vault has locked by then, the connection is put back and a toast says so:
+  a secret is never left with nothing pointing at it. A removal is refused
+  under a locked vault, as before.
+- **A request's secrets** are references in the collection file; deleting a
+  request never took them out of the vault, and Undo has nothing to put
+  back there.

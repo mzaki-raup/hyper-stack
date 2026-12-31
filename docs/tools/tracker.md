@@ -178,6 +178,7 @@ profile leaves the session as it is.
 | Tracker: Search… | `tracker.search` | Ctrl+Alt+F |
 | Tracker: New Item… | `tracker.new` | Ctrl+Alt+N |
 | Tracker: Change Status… | `tracker.transition` | Ctrl+Alt+T |
+| Tracker: Start Work… | `tracker.start` | Ctrl+Alt+S |
 | Tracker: Comment… | `tracker.comment` | — |
 | Tracker: Open in Browser | `tracker.browser` | — |
 | Tracker: Add Tracker | `tracker.add` | — |
@@ -259,3 +260,29 @@ between their field grid and the description editor.
   table, a rule, then **Move To** as a list of rows in a well (the current
   status shown selected and disabled), the read-only reason as a hint, and
   Cancel hard right - the shape of the other form panes.
+
+## Addendum (2026-12-31): Start Work (FEAT-0256)
+
+From an item, in one step: a branch named after it, its status moved, its
+project opened. **Start Work** on the toolbar (`tracker.start`, Ctrl+Alt+S)
+opens a form in the item's place, not offered for Confluence pages.
+
+- **Branch:** suggested from the key and the summary (`42-fix-the-login`,
+  `OPS-12-rotate-the-keys`), at most 60 characters, letters, digits and
+  dashes only; it can be changed, and Git judges what was typed.
+- **Repository:** the Editor's projects and the Git activity's repositories.
+  The tab remembers the one used last; with one saved it is chosen already.
+- **Move To:** the statuses the tracker offers for the item, the same list
+  as Change Status. One that says work has begun ("In Progress", "Doing")
+  is chosen beforehand; else the status is left as it is.
+- **Open Project:** the folder in the Editor.
+- **Order:** the branch is made first, from what is checked out; one that is
+  there already is switched to. When Git refuses (changes a switch would
+  lose, no repository) its reason is shown, the form stays, and nothing else
+  is done. A status the server refuses to move is said and leaves the branch.
+- **Read-only** connections and protected environments refuse the status, as
+  Change Status does, and it is asked again after the branch was made. The
+  branch itself is local and is not refused.
+- The Tracker does not know Git: the shell hands it
+  `hs_core::branches::Branches` through `Services`, which the Git activity
+  implements (ADR-004). The branch is recorded in the audit log.

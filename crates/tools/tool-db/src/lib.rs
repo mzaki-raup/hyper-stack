@@ -10,8 +10,10 @@
 //! WHERE, DROP/TRUNCATE and admin statements ask first, and on a protected
 //! environment ask for the object's name to be typed.
 
+pub mod chart;
 pub mod compare;
 pub mod complete;
+pub mod dbeaver;
 pub mod ddlgen;
 pub mod designer;
 pub mod driver;
@@ -21,8 +23,10 @@ pub mod export;
 pub mod grid;
 pub mod history;
 pub mod import;
+pub mod pin;
 pub mod plan;
 pub mod profile;
+pub mod runbook;
 pub mod runner;
 pub mod schema;
 pub mod searcher;
@@ -131,6 +135,9 @@ fn relative_to(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// The most of one query tab's unsaved text the layout keeps, in bytes.
+pub const KEPT_TEXT_MAX: usize = 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct State {
@@ -144,6 +151,10 @@ struct State {
     /// One entry per query tab: the saved query it holds, or `None` for a
     /// tab that has never been saved. Restoring a tab reopens them.
     queries: Vec<Option<String>>,
+    /// One entry per query tab: its text where the file would not give it
+    /// back - a tab never saved, or a saved one with changes - and `None`
+    /// otherwise or past [`KEPT_TEXT_MAX`] (BUG-0224).
+    texts: Vec<Option<String>>,
     /// Which query tab is in front.
     active_query: usize,
     /// Row limit; 0 = none.
@@ -162,6 +173,7 @@ impl Default for State {
             sql: String::new(),
             query_file: None,
             queries: Vec::new(),
+            texts: Vec::new(),
             active_query: 0,
             limit: 500,
             timeout_secs: 30,
@@ -534,6 +546,8 @@ pub struct DbTool {
     conn_error: Option<String>,
     waiting_for_vault: bool,
     conn_name: String,
+    /// The window tab this is, as the shell last said.
+    tab_id: u64,
     engine: Engine,
     /// `user@host:port` for the header band, or the file for SQLite.
     /// Kept here because `header()` runs every frame with no services.
@@ -571,6 +585,10 @@ pub struct DbTool {
     active_result: usize,
     grids: Vec<GridState>,
     seen_run: u64,
+    /// The results shown as a chart, by their place (FEAT-0240).
+    charts: std::collections::HashMap<usize, chart::ResultChart>,
+    /// Each query tab's pinned result, by the tab's uid (FEAT-0243).
+    pins: HashMap<u64, pin::Pinned>,
     popup: Option<Popup>,
     dialog: Option<Dialog>,
     history: Arc<history::History>,
@@ -704,7 +722,7 @@ fn side_colour(side: compare::Side, theme: &Theme) -> egui::Color32 {
 /// A composite primary key as the report shows it: the separator
 /// [`compare::row_key`] joins with is not printable.
 fn show_key(key: &str) -> String {
-    key.replace('\u{1f}', " · ")
+    key.replace('\u{1f}', " · ").replace('\u{0}', "NULL")
 }
 
 fn short_sql(s: &str) -> String {
@@ -833,6 +851,7 @@ impl DbTool {
             conn_error: None,
             waiting_for_vault: false,
             conn_name: String::new(),
+            tab_id: 0,
             session_label: String::new(),
             engine: Engine::Postgres,
             read_only_profile: false,
@@ -854,6 +873,8 @@ impl DbTool {
             active_result: 0,
             grids: Vec::new(),
             seen_run: 0,
+            charts: Default::default(),
+            pins: HashMap::new(),
             popup: None,
             dialog: None,
             history: Arc::new(history::History::new(services.paths.history_db())),
@@ -872,9 +893,9 @@ impl DbTool {
             state,
         };
         // Reopen the query tabs this tab had. A saved one comes back with
-        // the file's text; one that was never saved comes back empty,
-        // because the layout keeps exactly one buffer's text — the tab
-        // that was in front — and that is put back afterwards.
+        // the file's text, and every tab with the text the layout kept
+        // for it (BUG-0224); a layout from before kept one, the front
+        // tab's, which is put back afterwards.
         let restored: Vec<Option<String>> = t.state.queries.clone();
         for (i, file) in restored.iter().enumerate() {
             if i > 0 {
@@ -901,13 +922,25 @@ impl DbTool {
             d.name = Some(name);
         }
         t.state.active_query = t.state.active_query.min(t.docs.len() - 1);
-        // The one buffer the layout keeps is the front tab's, so it goes
-        // back there rather than into the first tab.
-        if !t.state.sql.is_empty() {
-            let sql = t.state.sql.clone();
-            t.doc_mut().buf = Buffer::from_text(&sql);
+        let kept = std::mem::take(&mut t.state.texts);
+        if kept.len() == t.docs.len() {
+            for (d, text) in t.docs.iter_mut().zip(kept) {
+                let Some(text) = text else { continue };
+                d.buf = Buffer::from_text(&text);
+                if d.file.is_some() {
+                    // It differs from its file, so it still asks on close.
+                    d.buf.mark_modified_externally();
+                }
+            }
+        } else {
+            // The one buffer an older layout kept is the front tab's, so
+            // it goes back there rather than into the first tab.
+            if !t.state.sql.is_empty() {
+                let sql = t.state.sql.clone();
+                t.doc_mut().buf = Buffer::from_text(&sql);
+            }
+            t.doc_mut().buf.mark_saved();
         }
-        t.doc_mut().buf.mark_saved();
         t.query_name = t.doc().name.clone();
         if t.state.conn_id.is_some() {
             t.connect(services);
@@ -1357,29 +1390,7 @@ impl DbTool {
         if stmts.is_empty() {
             return;
         }
-        let read_only = self.read_only_profile || (self.protected && !self.writes_unlocked);
-        if read_only && let Some(bad) = stmts.iter().find(|st| !st.class.is_read_only()) {
-            let why = if self.read_only_profile {
-                "db-refused-read-only"
-            } else {
-                "db-refused-protected"
-            };
-            let msg = s.i18n.t_args(
-                why,
-                &[
-                    ("class", &s.t(class_key(bad.class))),
-                    ("env", &self.env_name),
-                ],
-            );
-            let mut sh = self.shared.lock();
-            sh.run_id += 1;
-            sh.results = vec![ResultSet {
-                sql: bad.sql.clone(),
-                class: Some(bad.class),
-                offset: bad.offset,
-                error: Some(driver::DbError::msg(msg)),
-                ..Default::default()
-            }];
+        if self.refused(&stmts, s) {
             return;
         }
         let dangerous: Vec<(String, Class, Option<String>)> = stmts
@@ -1410,6 +1421,49 @@ impl DbTool {
             return;
         }
         self.start_run(stmts, limit, s);
+    }
+
+    /// Refuse `stmts` when one of them writes and the tab is read-only
+    /// now; `true` when they were refused. Asked when a run is asked for,
+    /// and again when its question is answered: the environment can become
+    /// protected while the question is open (BUG-0206).
+    fn refused(&mut self, stmts: &[RunStmt], s: &Services) -> bool {
+        let read_only = self.read_only_profile || (self.protected && !self.writes_unlocked);
+        if read_only && let Some(bad) = stmts.iter().find(|st| !st.class.is_read_only()) {
+            let why = if self.read_only_profile {
+                "db-refused-read-only"
+            } else {
+                "db-refused-protected"
+            };
+            let msg = s.i18n.t_args(
+                why,
+                &[
+                    ("class", &s.t(class_key(bad.class))),
+                    ("env", &self.env_name),
+                ],
+            );
+            let audit = self.audit(s);
+            for st in stmts.iter().filter(|st| !st.class.is_read_only()) {
+                let target = sql::classify(&st.sql, self.engine).target;
+                audit.statement_refused(
+                    &st.sql,
+                    self.engine.quotes_names(),
+                    &target.unwrap_or_default(),
+                    &msg,
+                );
+            }
+            let mut sh = self.shared.lock();
+            sh.run_id += 1;
+            sh.results = vec![ResultSet {
+                sql: bad.sql.clone(),
+                class: Some(bad.class),
+                offset: bad.offset,
+                error: Some(driver::DbError::msg(msg)),
+                ..Default::default()
+            }];
+            return true;
+        }
+        false
     }
 
     /// The result panel shows the front tab's own results (FEAT-0096): when
@@ -1449,6 +1503,11 @@ impl DbTool {
         self.results_doc = front;
     }
 
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("db", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
     fn start_run(&mut self, stmts: Vec<RunStmt>, limit: Option<usize>, s: &Services) {
         // The run belongs to the tab it was started from (FEAT-0096);
         // whatever the panel held before is that tab's old run, replaced.
@@ -1474,12 +1533,21 @@ impl DbTool {
         }
         self.doc_mut().view.error_ranges.clear();
         let begin_first = self.state.manual_tx;
+        let ended = runner::Ended {
+            jobs: s.jobs.clone(),
+            tab: self.tab_id,
+            title: s
+                .i18n
+                .t_args("db-run-title", &[("conn", self.conn_name.as_str())]),
+        };
         if !self.send(
             Cmd::Run {
                 stmts,
                 limit,
                 timeout,
                 begin_first,
+                audit: self.audit(s),
+                ended,
             },
             s,
         ) {
@@ -1499,7 +1567,7 @@ impl DbTool {
             return;
         }
         self.shared.lock().running = true;
-        if !self.send(Cmd::Control(sql.into()), s) {
+        if !self.send(Cmd::Control(sql.into(), self.audit(s)), s) {
             self.shared.lock().running = false;
         }
     }
@@ -1904,6 +1972,10 @@ impl DbTool {
             self.seen_run = run_id;
             self.active_result = 0;
             self.grids.clear();
+            self.charts.clear();
+            if let Some(p) = self.pins.get_mut(&self.results_doc) {
+                p.here = None;
+            }
             self.edits.clear();
             self.not_editable.clear();
             self.plans.retain(|(run, _), _| *run == run_id);
@@ -2165,6 +2237,7 @@ impl DbTool {
         let mut open_cell = None;
         let mut edit_cell = None;
         let mut dragged = None;
+        let mut pin_ask = None;
         let shown;
         let total;
         {
@@ -2176,6 +2249,20 @@ impl DbTool {
             shown = order.len();
             total = r.rows.len();
             ui.allocate_ui(egui::vec2(ui.available_width(), grid_h), |ui| {
+                let pin = self.pins.get_mut(&self.results_doc);
+                if let Some(pin) = pin.filter(|p| p.comparing && p.here != Some(i)) {
+                    ui.set_min_height(grid_h);
+                    let known = edits.map(|e| e.target.key_cols.as_slice());
+                    pin_ask =
+                        form::pane(ui, |ui| pin.show(ui, s, theme, self.seen_run, i, r, known));
+                    return;
+                }
+                if let Some(chart) = self.charts.get_mut(&i).filter(|c| c.on) {
+                    ui.set_min_height(grid_h);
+                    let (filter, sort) = (&state.filter, state.sort);
+                    chart.show(ui, s, theme, &r.columns, &r.rows, &order, filter, sort);
+                    return;
+                }
                 let resp = grid::show(
                     ui,
                     egui::Id::new(("db-grid", self.seen_run, i)),
@@ -2192,6 +2279,13 @@ impl DbTool {
                 edit_cell = resp.edit_cell;
                 dragged = resp.dragged;
             });
+        }
+        match pin_ask {
+            Some(pin::Ask::Unpin) => {
+                self.pins.remove(&self.results_doc);
+            }
+            Some(pin::Ask::PinThis) => self.pin_result(i, cx),
+            None => {}
         }
         if let Some((label, item)) = dragged.and_then(|d| self.drag_item(i, d, s)) {
             hs_ui::drops::start(ui.ctx(), label, item);
@@ -2262,6 +2356,10 @@ impl DbTool {
                         }
                     }
                 });
+                let text = format!("{} {}", ph::CHART_BAR, s.t("db-chart"));
+                form::toggle_button(ui, &mut self.charts.entry(i).or_default().on, &text)
+                    .tip(s.t("db-chart-tip"));
+                self.pin_button(ui, i, running, cx);
                 ui.separator();
                 // The filter gives up its width before anything else,
                 // down to a box still worth typing in.
@@ -2306,6 +2404,57 @@ impl DbTool {
                 });
             });
         });
+    }
+
+    /// Pin, or against a pinned result Compare to Pinned (FEAT-0243).
+    fn pin_button(&mut self, ui: &mut egui::Ui, i: usize, running: bool, cx: &mut ToolContext) {
+        let s = cx.services;
+        let (icon, label, tip, on) = match self.pins.get(&self.results_doc) {
+            None => (ph::PUSH_PIN, "db-pin", "db-pin-tip", false),
+            Some(p) if p.here == Some(i) => (ph::PUSH_PIN, "db-pinned", "db-pinned-tip", true),
+            Some(p) => (
+                ph::GIT_DIFF,
+                "db-compare-pinned",
+                "db-compare-pinned-tip",
+                p.comparing,
+            ),
+        };
+        let text = egui::RichText::new(format!("{icon} {}", s.t(label)));
+        let r = ui.add_enabled(!running, |ui: &mut egui::Ui| {
+            form::selectable_button(ui, on, text)
+        });
+        if !r.tip(s.t(tip)).clicked() {
+            return;
+        }
+        match self.pins.get_mut(&self.results_doc) {
+            None => self.pin_result(i, cx),
+            Some(p) if p.here == Some(i) => {
+                self.pins.remove(&self.results_doc);
+            }
+            Some(p) => p.comparing = !p.comparing,
+        }
+    }
+
+    /// Keep result `i` beside this query tab's later runs, in place of any
+    /// pinned before it.
+    fn pin_result(&mut self, i: usize, cx: &mut ToolContext) {
+        let pinned = match self.shared.lock().results.get(i) {
+            Some(r) if !r.running && r.error.is_none() && !r.columns.is_empty() => {
+                pin::Pinned::new(r, i)
+            }
+            _ => return,
+        };
+        match pinned {
+            Some(p) => {
+                self.pins.insert(self.results_doc, p);
+            }
+            None => cx.toast(
+                ToastLevel::Error,
+                cx.services
+                    .i18n
+                    .t_args("db-pin-too-large", &[("most", &pin::MOST.to_string())]),
+            ),
+        }
     }
 
     fn render_result(&self, i: usize, f: Format) -> String {
@@ -2652,7 +2801,11 @@ impl DbTool {
                             {
                                 let stmts = std::mem::take(stmts);
                                 let limit = *limit;
-                                then = Some(Box::new(move |t, s| t.start_run(stmts, limit, s)));
+                                then = Some(Box::new(move |t: &mut DbTool, s: &Services| {
+                                    if !t.refused(&stmts, s) {
+                                        t.start_run(stmts, limit, s);
+                                    }
+                                }));
                             }
                             if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
                                 close = true;
@@ -2847,7 +3000,9 @@ impl DbTool {
                             ui.checkbox(&mut imp.opts.empty_as_null, s.t("db-import-empty-null"));
                             ui.separator();
                             ui.label(s.t("db-import-batch"));
-                            ui.add(egui::DragValue::new(&mut imp.opts.batch).range(1..=5000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut imp.opts.batch).range(1..=5000),
+                            ));
                         });
                         if imp.opts != before {
                             imp.preview = import::preview(&imp.path, &imp.opts, 5);
@@ -4792,8 +4947,9 @@ impl DbTool {
         true
     }
 
-    /// Import CSV… on a table of the schema tree.
-    fn start_import(&mut self, schema: &str, name: &str, s: &Services) {
+    /// Refuse an import into `table` while the tab is read-only: asked before
+    /// the file is, and again at the dialog's Import (BUG-0206).
+    fn import_refused(&self, table: &str, s: &Services) -> bool {
         if self.read_only_profile || (self.protected && !self.writes_unlocked) {
             let why = if self.read_only_profile {
                 "db-refused-read-only"
@@ -4807,7 +4963,16 @@ impl DbTool {
                     ("env", &self.env_name),
                 ],
             );
+            self.audit(s).refused("import", table, "", &msg);
             self.shared.lock().messages.push((false, msg));
+            return true;
+        }
+        false
+    }
+
+    /// Import CSV… on a table of the schema tree.
+    fn start_import(&mut self, schema: &str, name: &str, s: &Services) {
+        if self.import_refused(&format!("{schema}.{name}"), s) {
             return;
         }
         self.file_ask.ask(
@@ -4869,6 +5034,9 @@ impl DbTool {
     }
 
     fn import_job(&self, st: ImportState, s: &Services) {
+        if self.import_refused(&st.label, s) {
+            return;
+        }
         let Some(cfg) = self.resolved_cfg(s) else {
             return;
         };
@@ -4883,6 +5051,7 @@ impl DbTool {
             st.path.file_name().unwrap_or_default().to_string_lossy()
         );
         let (path, table, mapping, opts) = (st.path, st.table, st.mapping, st.opts);
+        let (audit, label) = (self.audit(s), st.label);
         s.jobs.spawn(title, "db", move |h| async move {
             let cfg = cfg.await?;
             let h2 = h.clone();
@@ -4890,7 +5059,12 @@ impl DbTool {
                 h2.set_message(format!("{n} rows"));
                 !h2.is_cancelled()
             })
-            .await?;
+            .await;
+            let rows = out
+                .as_ref()
+                .map_or(String::new(), |o| format!("{} rows", o.rows));
+            audit.done("import", &label, &rows, &out);
+            let out = out?;
             shared
                 .lock()
                 .messages
@@ -5412,6 +5586,7 @@ impl Tool for DbTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.tab_id = cx.tab_id;
         self.follow_environment(cx.services);
         self.take_file_answer(cx);
         // Keep the editor and the grid clear of the pane's focus border.
@@ -5499,11 +5674,32 @@ impl Tool for DbTool {
     fn save_state(&self) -> serde_json::Value {
         let mut st = self.state.clone();
         st.sql = self.doc().buf.text();
+        st.queries = self.docs.iter().map(|d| d.file.clone()).collect();
+        st.texts = self
+            .docs
+            .iter()
+            .map(|d| {
+                (d.file.is_none() || d.buf.dirty())
+                    .then(|| d.buf.text())
+                    .filter(|t| !t.is_empty() && t.len() <= KEPT_TEXT_MAX)
+            })
+            .collect();
         serde_json::to_value(&st).unwrap_or_default()
     }
 
     fn current_connection(&self) -> Option<&str> {
         self.state.conn_id.as_deref()
+    }
+
+    /// The saved query, for the notes about it (FEAT-0242).
+    fn note_subject(&self) -> Option<hs_core::tool::NoteSubject> {
+        let file = self.state.query_file.clone()?;
+        Some(hs_core::tool::NoteSubject {
+            uri: format!("{QUERY_URI}{file}"),
+            title: self.query_name.clone().unwrap_or_else(|| file.clone()),
+            connection: self.state.conn_id.clone(),
+            file: Some(file),
+        })
     }
 
     fn current_uri(&self) -> Option<String> {
@@ -6122,6 +6318,7 @@ impl DbTool {
             // The last one is emptied rather than removed: a connection
             // tab with no query in it has nothing to show.
             self.stashes.remove(&uid);
+            self.pins.remove(&uid);
             if self.docs.len() == 1 {
                 self.docs[0] = QueryDoc::new(s, "");
             } else {
@@ -6617,6 +6814,21 @@ impl DbTool {
             c("db.new_schema", "Database: New Schema", None),
             c("db.new_database", "Database: New Database", None),
             c("db.explain_analyze", "Database: Explain Analyze", None),
+            c(
+                "db.chart",
+                "Database: Show the Result as a Chart",
+                Some("db.chart"),
+            ),
+            c(
+                "db.pin",
+                "Database: Pin or Unpin the Result",
+                Some("db.pin"),
+            ),
+            c(
+                "db.compare_pinned",
+                "Database: Compare to the Pinned Result",
+                Some("db.compare_pinned"),
+            ),
             c("db.export_xlsx", "Database: Export Result as Excel", None),
             c("db.cancel", "Database: Cancel", None),
             c("db.commit", "Database: Commit", Some("db.commit")),
@@ -6664,6 +6876,24 @@ impl DbTool {
             "db.run_script" | "run.alt" => self.run(RunMode::Script, s),
             "db.explain" => self.run(RunMode::Explain, s),
             "db.explain_analyze" => self.run(RunMode::ExplainAnalyze, s),
+            "db.chart" => {
+                let chart = self.charts.entry(self.active_result).or_default();
+                chart.on = !chart.on;
+            }
+            "db.pin" => {
+                let i = self.active_result;
+                let here = self.pins.get(&self.results_doc).map(|p| p.here);
+                if here == Some(Some(i)) {
+                    self.pins.remove(&self.results_doc);
+                } else {
+                    self.pin_result(i, cx);
+                }
+            }
+            "db.compare_pinned" => {
+                if let Some(p) = self.pins.get_mut(&self.results_doc) {
+                    p.comparing = !p.comparing;
+                }
+            }
             "db.export_xlsx" => {
                 let i = self.active_result;
                 if i < self.shared.lock().results.len() {
@@ -6778,6 +7008,28 @@ fn human_bytes(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0206: the environment can become protected while a question is
+    /// open, so its answer asks the guard again.
+    #[test]
+    fn an_answered_question_asks_the_guard_again() {
+        let code = include_str!("lib.rs");
+        let code = code.split("mod tests {").next().unwrap_or(code);
+        let answers: Vec<&str> = code.split("then = Some(Box::new(move |t").skip(1).collect();
+        let runs = answers
+            .iter()
+            .filter_map(|a| a.split_once("t.start_run(stmts, limit, s)"))
+            .map(|(before, _)| before)
+            .find(|b| b.len() < 400)
+            .expect("Run Anyway");
+        assert!(runs.contains("t.refused(&stmts, s)"));
+        let import = code
+            .split("fn import_job(")
+            .nth(1)
+            .and_then(|b| b.split("spawn").next())
+            .expect("the import");
+        assert!(import.contains("self.import_refused("));
+    }
 
     /// BUG-0158: the cell viewer's Save does not write the file in the
     /// frame that draws the dialog.

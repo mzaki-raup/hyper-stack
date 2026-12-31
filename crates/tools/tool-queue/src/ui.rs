@@ -23,6 +23,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::dead;
 use crate::driver::{self, Destination, PeekRequest, PublishRequest, PublishTargets};
 use crate::payload::{self, Body};
 use crate::profile::{ProfileError, QueueFields};
@@ -91,6 +92,16 @@ enum Popup {
     Delete {
         dest: Destination,
         typed: String,
+    },
+    /// Dead letters back to where they came from (FEAT-0245).
+    SendBack {
+        dest: Destination,
+        /// One queue for all of them; empty is each to its own.
+        to: String,
+        count: usize,
+        typed: String,
+        /// The queues to choose from.
+        queues: Vec<String>,
     },
 }
 
@@ -169,6 +180,12 @@ pub struct QueueTool {
 
 impl Drop for QueueTool {
     fn drop(&mut self) {
+        // A run nobody can see or stop any more ends at the next message.
+        self.shared
+            .lock()
+            .progress
+            .cancel
+            .store(true, Ordering::Relaxed);
         if let Some(id) = &self.state.conn_id {
             FIGURES.lock().remove(id);
         }
@@ -347,7 +364,12 @@ impl QueueTool {
             kind,
             self.address
         );
-        self.cmd = Some(runner::spawn(&s.runtime, cfg, self.shared.clone()));
+        self.cmd = Some(runner::spawn(
+            &s.runtime,
+            cfg,
+            self.shared.clone(),
+            self.audit(s),
+        ));
         self.send(Cmd::Refresh);
     }
 
@@ -409,15 +431,22 @@ impl QueueTool {
         }
     }
 
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("queue", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
     /// Refuse a write here as well as in the driver, with the reason.
-    fn guard(&self, cx: &mut ToolContext) -> bool {
+    fn guard(&self, cx: &mut ToolContext, verb: &str, target: &str) -> bool {
         if self.read_only() {
             let key = if self.read_only_profile {
                 "queue-refused-read-only"
             } else {
                 "queue-refused-protected"
             };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+            let why = cx.services.t(key);
+            self.audit(cx.services).refused(verb, target, "", &why);
+            cx.toast(ToastLevel::Error, why);
             return false;
         }
         true
@@ -425,23 +454,52 @@ impl QueueTool {
 
     fn ask_purge(&mut self, cx: &mut ToolContext) {
         let caps = self.shared.lock().caps;
-        if !caps.purge || !self.guard(cx) {
-            return;
-        }
-        if let Some(d) = self.selected() {
+        if let Some(d) = self.selected()
+            && caps.purge
+            && self.guard(cx, "purge", &d.name)
+        {
             self.popup = Some(Popup::Purge(d));
         }
     }
 
     fn ask_delete(&mut self, cx: &mut ToolContext) {
         let caps = self.shared.lock().caps;
-        if !caps.delete || !self.guard(cx) {
-            return;
-        }
-        if let Some(dest) = self.selected() {
+        if let Some(dest) = self.selected()
+            && caps.delete
+            && self.guard(cx, "delete", &dest.name)
+        {
             self.popup = Some(Popup::Delete {
                 dest,
                 typed: String::new(),
+            });
+        }
+    }
+
+    /// Open the Send Back dialog and read what is in the queue for it.
+    fn ask_send_back(&mut self, cx: &mut ToolContext) {
+        let caps = self.shared.lock().caps;
+        if let Some(dest) = self.selected()
+            && caps.send_back
+            && self.guard(cx, "send back", &dest.name)
+        {
+            let queues = {
+                let mut sh = self.shared.lock();
+                sh.dead = None;
+                sh.listing
+                    .iter()
+                    .flat_map(|l| &l.destinations)
+                    .filter(|d| d.scope == dest.scope && d.name != dest.name)
+                    .map(|d| d.name.clone())
+                    .collect()
+            };
+            self.send(Cmd::DeadLetters(dest.clone()));
+            let ready = dest.depth.unwrap_or(1).max(1);
+            self.popup = Some(Popup::SendBack {
+                count: usize::try_from(ready).map_or(dead::MOST, |n| n.min(dead::MOST)),
+                dest,
+                to: String::new(),
+                typed: String::new(),
+                queues,
             });
         }
     }
@@ -570,12 +628,12 @@ impl QueueTool {
     }
 
     fn publish_now(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) {
-            return;
-        }
         let Some(dest) = self.selected() else {
             return;
         };
+        if !self.guard(cx, "publish", &dest.name) {
+            return;
+        }
         let f = &self.publish;
         let partition = match f.partition.trim() {
             "" => None,
@@ -883,6 +941,11 @@ impl Tool for QueueTool {
                 "Queue: Publish Message",
                 Some("queue.publish"),
             ),
+            c(
+                "queue.send_back",
+                "Queue: Send Dead Letters Back…",
+                Some("queue.send_back"),
+            ),
             c("queue.purge", "Queue: Purge…", None),
             c("queue.delete", "Queue: Delete…", None),
             c("queue.add", "Queue: Add Broker", None),
@@ -906,6 +969,10 @@ impl Tool for QueueTool {
             }
             "queue.publish" => {
                 self.state.detail = Detail::Publish;
+                true
+            }
+            "queue.send_back" => {
+                self.ask_send_back(cx);
                 true
             }
             "queue.purge" => {
@@ -1424,7 +1491,7 @@ impl QueueTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -1515,7 +1582,7 @@ impl QueueTool {
         ui.strong(&dest.name);
         ui.add_space(form::PANE_GAP);
         match self.state.detail {
-            Detail::Messages => self.messages_pane(ui, theme, s, &dest),
+            Detail::Messages => self.messages_pane(ui, theme, cx, &dest),
             Detail::Publish => self.publish_pane(ui, theme, cx, &dest),
             Detail::Consumers => self.consumers_pane(ui, theme, s, &dest),
             Detail::Bindings => self.bindings_pane(ui, theme, s, &dest),
@@ -1526,10 +1593,14 @@ impl QueueTool {
         &mut self,
         ui: &mut egui::Ui,
         theme: &Theme,
-        s: &Services,
+        cx: &mut ToolContext,
         dest: &Destination,
     ) {
-        let caps = self.shared.lock().caps;
+        let s = cx.services;
+        let (caps, busy, progress) = {
+            let sh = self.shared.lock();
+            (sh.caps, sh.busy, sh.progress.clone())
+        };
         // RabbitMQ cannot read a queue without requeueing what it read;
         // say so before the first peek (docs/tools/queue.md §6).
         match self.kind.as_str() {
@@ -1544,9 +1615,12 @@ impl QueueTool {
         } else {
             Arc::default()
         };
-        hs_ui::form::centred_row(ui, |ui| {
+        let mut send_back = false;
+        hs_ui::form::centred_row_wrapped(ui, |ui| {
             ui.label(s.t("queue-peek-count"));
-            ui.add(egui::DragValue::new(&mut self.peek_count).range(1..=driver::PEEK_MAX));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut self.peek_count).range(1..=driver::PEEK_MAX),
+            ));
             if caps.peek_from {
                 ui.label(s.t(match self.kind.as_str() {
                     "kafka" => "queue-peek-from-offset",
@@ -1576,7 +1650,51 @@ impl QueueTool {
             {
                 self.peek();
             }
+            if caps.send_back {
+                let why = if self.read_only_profile {
+                    "queue-refused-read-only"
+                } else {
+                    "queue-refused-protected"
+                };
+                send_back = ui
+                    .add_enabled(!self.read_only() && busy.is_none(), |ui: &mut egui::Ui| {
+                        form::button(ui, theme, ph::ARROW_U_UP_LEFT, &s.t("queue-send-back"))
+                    })
+                    .tip(s.t("queue-send-back-tip"))
+                    .tip_disabled(if self.read_only() {
+                        s.t(why)
+                    } else {
+                        s.t("queue-send-back-tip")
+                    })
+                    .clicked();
+            }
         });
+        if send_back {
+            self.ask_send_back(cx);
+        }
+        if busy == Some("queue-busy-send-back") {
+            ui.add_space(form::ROW_GAP);
+            form::centred_row_wrapped(ui, |ui| {
+                ui.spinner();
+                ui.label(s.i18n.t_args(
+                    "queue-send-back-progress",
+                    &[
+                        ("done", &progress.done.load(Ordering::Relaxed).to_string()),
+                        ("total", &progress.total.load(Ordering::Relaxed).to_string()),
+                    ],
+                ));
+                if form::button(ui, theme, ph::STOP, &s.t("queue-stop")).clicked() {
+                    progress.cancel.store(true, Ordering::Relaxed);
+                }
+            });
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+        }
+        // A toast passes; why a run ended early stays until the next one.
+        let stopped = self.shared.lock().send_back_stopped.clone();
+        if let Some((_, why)) = stopped.filter(|(queue, _)| *queue == dest.name) {
+            ui.add_space(form::ROW_GAP);
+            form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(&why));
+        }
         ui.add_space(form::PANE_GAP);
         let got = self.shared.lock().messages.clone();
         let Some(got) = got.filter(|g| g.dest == dest.name) else {
@@ -1626,7 +1744,7 @@ impl QueueTool {
                 theme,
                 columns: &columns,
                 rows: &rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &s.t("table-copy-row"),
                 built_in_menu: true,
@@ -1957,7 +2075,7 @@ impl QueueTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: groups.len() > 10,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -2002,7 +2120,7 @@ impl QueueTool {
                 theme,
                 columns: &columns,
                 rows: &rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &s.t("table-copy-row"),
                 built_in_menu: true,
@@ -2056,7 +2174,7 @@ impl QueueTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: bindings.len() > 10,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -2126,7 +2244,7 @@ impl QueueTool {
                     true,
                 ) {
                     hs_ui::dialog::DialogResult::Ok => {
-                        if self.guard(cx) {
+                        if self.guard(cx, "purge", &dest.name) {
                             self.send(Cmd::Purge(dest));
                         }
                     }
@@ -2163,7 +2281,7 @@ impl QueueTool {
                 };
                 match answer {
                     Some(true) => {
-                        if self.guard(cx) {
+                        if self.guard(cx, "delete", &dest.name) {
                             self.state.selected = None;
                             self.send(Cmd::Delete(dest));
                         }
@@ -2172,7 +2290,186 @@ impl QueueTool {
                     None => self.popup = Some(Popup::Delete { dest, typed }),
                 }
             }
+            Popup::SendBack {
+                dest,
+                mut to,
+                mut count,
+                mut typed,
+                queues,
+            } => {
+                let mut answer = None;
+                let modal =
+                    egui::Modal::new(egui::Id::new("queue-send-back")).show(ui.ctx(), |ui| {
+                        ui.set_width(520.0);
+                        answer = self.send_back_form(
+                            ui, &theme, s, &dest, &mut to, &mut count, &mut typed, &queues,
+                        );
+                    });
+                if modal.should_close() {
+                    answer = answer.or(Some(false));
+                }
+                match answer {
+                    Some(true) => {
+                        if self.guard(cx, "send back", &dest.name) {
+                            self.state.detail = Detail::Messages;
+                            self.send(Cmd::SendBack { dest, to, count });
+                        }
+                    }
+                    Some(false) => {}
+                    None => {
+                        self.popup = Some(Popup::SendBack {
+                            dest,
+                            to,
+                            count,
+                            typed,
+                            queues,
+                        });
+                    }
+                }
+            }
         }
+    }
+
+    /// What the Send Back dialog shows: where the first messages came from,
+    /// how many go, and to where. `Some(true)` is its go-ahead.
+    #[allow(clippy::too_many_arguments)] // the popup's own fields
+    fn send_back_form(
+        &self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        dest: &Destination,
+        to: &mut String,
+        count: &mut usize,
+        typed: &mut String,
+        queues: &[String],
+    ) -> Option<bool> {
+        ui.heading(
+            s.i18n
+                .t_args("queue-send-back-title", &[("name", &dest.name)]),
+        );
+        ui.add_space(form::ROW_GAP);
+        ui.label(s.t("queue-send-back-body"));
+        ui.add_space(form::ROW_GAP);
+        let found = {
+            let sh = self.shared.lock();
+            sh.dead.as_ref().filter(|f| f.dest == dest.name).map(|f| {
+                f.result
+                    .as_ref()
+                    .map(|m| (m.len(), dead::origins(m)))
+                    .map_err(Clone::clone)
+            })
+        };
+        let mut unknown = false;
+        let any = match &found {
+            None => {
+                form::centred_row(ui, |ui| {
+                    ui.spinner();
+                    ui.label(s.t("queue-busy-peek"));
+                });
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+                false
+            }
+            Some(Err(e)) => {
+                form::note(ui, theme, ph::WARNING, e);
+                false
+            }
+            Some(Ok((0, _))) => {
+                form::note(ui, theme, ph::INFO, &s.t("queue-no-messages"));
+                false
+            }
+            Some(Ok((read, list))) => {
+                unknown = list.iter().any(|(o, _)| o.is_none());
+                form::hint(
+                    ui,
+                    theme,
+                    &s.i18n
+                        .t_args("queue-send-back-read", &[("count", &read.to_string())]),
+                );
+                ui.add_space(form::ROW_GAP);
+                let rows: Vec<(String, String)> = list
+                    .iter()
+                    .map(|(o, n)| match o {
+                        Some(o) => (
+                            o.queue.clone(),
+                            s.i18n.t_args(
+                                "queue-send-back-why",
+                                &[("count", &n.to_string()), ("reason", &o.reason)],
+                            ),
+                        ),
+                        None => (s.t("queue-send-back-unknown"), n.to_string()),
+                    })
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .id_salt("queue-send-back-origins")
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        form::detail_table(
+                            ui,
+                            theme,
+                            "queue-send-back-origins",
+                            rows.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                        );
+                    });
+                true
+            }
+        };
+        ui.add_space(form::ROW_GAP);
+        form::field_grid(ui, "queue-send-back-fields", |ui| {
+            form::label(ui, &s.t("queue-peek-count"));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(count).range(1..=dead::MOST),
+            ));
+            ui.end_row();
+            form::label(ui, &s.t("queue-send-back-to"));
+            form::pick_field_width(
+                ui,
+                theme,
+                to,
+                queues,
+                &s.t("queue-send-back-to-hint"),
+                300.0,
+            );
+            ui.end_row();
+        });
+        if unknown && to.trim().is_empty() {
+            ui.add_space(form::ROW_GAP);
+            form::note(ui, theme, ph::WARNING, &s.t("queue-send-back-unknown-hint"));
+        }
+        ui.add_space(form::ROW_GAP);
+        ui.label(
+            s.i18n
+                .t_args("queue-send-back-type", &[("name", &dest.name)]),
+        );
+        ui.add_space(4.0);
+        ui.add(
+            form::line_edit(typed)
+                .hint_text(&dest.name)
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(form::ROW_GAP);
+        let ok = any && hs_ui::dialog::typed_matches(typed, &dest.name);
+        let mut answer = None;
+        hs_ui::dialog::button_row(ui, |ui| {
+            if ui
+                .add_enabled(ok, |ui: &mut egui::Ui| {
+                    form::primary_button(
+                        ui,
+                        theme,
+                        &format!("{} {}", ph::ARROW_U_UP_LEFT, s.t("queue-send-back-now")),
+                    )
+                })
+                .clicked()
+            {
+                *to = to.trim().to_string();
+                answer = Some(true);
+            }
+            ui.add_space(form::BUTTON_GAP - ui.spacing().item_spacing.x);
+            if form::button(ui, theme, ph::X, &s.t("cancel")).clicked() {
+                answer = Some(false);
+            }
+        });
+        answer
     }
 
     /// The review-only assistant (ADR-019), told about the destination on

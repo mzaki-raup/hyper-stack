@@ -281,6 +281,12 @@ helper. For that command the saved credential is the only helper asked;
 a repository with no saved credential is given the machine's helpers,
 as plain git would be.
 
+*Corrected 2026-12-29 (BUG-0200):* the helper is set for one address, the
+credential's own (`credential.https://host.helper`), or `origin`'s for a
+credential saved without one. Fetch asks every remote, and a helper for
+all of them gave the token to any server that asked for a sign-in. Scheme
+and port count: a token saved for `https` is not sent over `http`.
+
 Phase 3 status: **landed 2026-10-29** - the verbs (`tool-git::verbs`:
 Branch, Merge, Rebase and Interactive Rebase, Stash, Tag, Git Flow,
 Rename, Remote panels), the tree's and History's context menus, the
@@ -863,3 +869,47 @@ Reviewing, commenting on, merging or closing a pull request; editing an
 issue; the CI log inside the app (the Automation activity reads runs
 and logs); linking issue numbers in commit messages
 ([git.md](git.md) §11); Bitbucket and Azure DevOps.
+
+## Addendum (2026-12-29): large changes (BUG-0219)
+
+A diff and both lists of changed files draw only the rows on screen, and the
+pane shares the status and the diff with the task that read them instead of
+copying them.
+
+## Addendum (2026-12-31): bisect (FEAT-0255)
+
+A guided search for the commit that broke something, over `git bisect`.
+
+- **Start:** the toolbar's Bisect panel (`git.bisect`), or *Bisect from Here*
+  on a commit in History. It takes the last known good commit and the known
+  bad one (empty: HEAD), typed or picked from the tags and branches. It is
+  refused while files Git tracks are changed, since each step checks another
+  commit out over them, and while a merge, rebase or cherry-pick is under
+  way. A name that is no commit, or a good commit that is not before the bad
+  one, begins nothing.
+- **The bar** under the toolbar shows the commit to try, how many are left
+  and how many tries that is at the most, with **Good**, **Bad**, **Skip**
+  and **Stop Bisect**. At the end it names the first bad commit, with its
+  author, date and Copy Commit Hash; when only skipped commits are left it
+  lists those it can be.
+- **Stop** checks out what was checked out before. While the search is not
+  over it asks first, for what was marked is forgotten.
+- **Nothing is kept by the app:** what is shown is read from Git's own files
+  and refs (`BISECT_START`, `BISECT_TERMS`, `refs/bisect/*`) at each refresh.
+  So a search is picked up again after the app was closed, and so is one that
+  was begun on the command line, with words of its own too (`--term-old`).
+- **Keys** while a Git tab is in front: Ctrl+Alt+B start, Ctrl+Alt+G good,
+  Ctrl+Alt+N bad, Ctrl+Alt+K skip, Ctrl+Alt+Shift+B stop.
+- Not there: running a script at each step (`git bisect run`).
+
+## Addendum (2026-12-31): a repository's own filter commands (BUG-0221)
+
+A repository whose own config names `filter.*` commands shows a bar over
+its changes until it is trusted: the commands are off, reading works, and
+the verbs that write through a filter wait. **Review Commands** shows
+them; **Trust Repository** turns them on for that folder. The Editor's
+Commit column shows the same bar. The rule is in docs/06-security.md.
+
+Since BUG-0232 the same bar and question cover the repository's hooks and
+the other commands its config names (ssh, credential helpers, signing,
+merge and diff drivers); until the answer only reading works.

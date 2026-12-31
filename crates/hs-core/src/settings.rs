@@ -446,6 +446,20 @@ pub struct Git {
     /// The terminal profile Open Terminal starts in the repository root;
     /// empty means the Terminal activity's default shell.
     pub terminal_profile: String,
+    /// The repositories whose own filter commands the user has seen and
+    /// trusted, each with the commands it was trusted with (BUG-0221).
+    pub trusted_repos: Vec<TrustedRepo>,
+}
+
+/// A repository trusted to run the filter commands its own config names.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrustedRepo {
+    /// The work tree's root.
+    pub path: String,
+    /// The commands, as `hs_git::trust::text` writes them: another
+    /// command is another question.
+    pub commands: String,
 }
 
 impl Default for Git {
@@ -459,6 +473,7 @@ impl Default for Git {
             shallow_clones: false,
             flow: GitFlow::default(),
             terminal_profile: String::new(),
+            trusted_repos: Vec::new(),
         }
     }
 }
@@ -569,6 +584,9 @@ pub struct General {
     /// Fluent locale, e.g. "en"; empty = detect from the OS.
     pub language: String,
     pub show_fallback_notice: bool,
+    /// Home's first-run guide was hidden (FEAT-0261): it is not shown
+    /// again for an empty workspace, only when asked for.
+    pub guide_hidden: bool,
     /// Maximum number of undo steps kept by tools that implement their own
     /// history (image/icon edits today). Clamped to 1..=100.
     pub undo_limit: u32,
@@ -577,6 +595,14 @@ pub struct General {
     pub log_level: String,
     /// Shift pressed twice on its own opens Search Everywhere (FEAT-0182).
     pub double_shift_search: bool,
+    /// Work that ends while another window is in front asks for attention
+    /// on the taskbar and is in the notifications (FEAT-0231).
+    pub notify_done: bool,
+    /// The shortest work that counts, in seconds.
+    pub notify_done_after: u32,
+    /// How often Home's environment health asks again, in minutes; 0 is
+    /// never (FEAT-0232).
+    pub health_every: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -621,6 +647,9 @@ pub struct Appearance {
     pub sidebar_widths: std::collections::HashMap<String, f32>,
     pub dock_height: f32,
     pub ui_zoom: f32,
+    /// How much air a row has in tables, lists and trees: "comfortable"
+    /// or "compact" (`hs_ui::density`, FEAT-0260).
+    pub density: String,
     /// Show each tool's name under its icon in the activity rail.
     pub rail_labels: bool,
     /// Each activity's icon in its own colour; off, the icons take the
@@ -778,6 +807,8 @@ pub struct Security {
     pub relock_after_minutes: u32,
     pub clear_clipboard_after_seconds: u32,
     pub remember_master_password_on_this_pc: bool,
+    /// How many months the audit log keeps; 0 keeps every one.
+    pub audit_months: u32,
 }
 
 impl Default for Settings {
@@ -822,6 +853,8 @@ pub struct Terminal {
     pub right_click_copy_paste: bool,
     /// Ctrl+click opens URLs and `path:line:col` locations.
     pub link_detection: bool,
+    /// Ask PowerShell, bash and zsh to mark their commands (OSC 133).
+    pub shell_integration: bool,
     /// Shell profile ids in the order the sidebar lists them. Shells that
     /// are not named here follow, in the order they were detected, so a
     /// newly installed shell appears without the list being rewritten.
@@ -886,6 +919,11 @@ pub struct Editor {
     pub right_click_copy_paste: bool,
     /// The file in small at the right edge of an editor.
     pub minimap: bool,
+    /// Keep earlier versions of a file when it is saved (FEAT-0253).
+    pub local_history: bool,
+    pub local_history_days: u32,
+    /// For all files together.
+    pub local_history_mb: u32,
     pub trim_trailing_whitespace: bool,
     pub insert_final_newline: bool,
     /// Reload an unmodified buffer silently when the file changes on disk.
@@ -1081,6 +1119,9 @@ impl Default for Editor {
             font_family: "jetbrains-mono-nf".into(),
             right_click_copy_paste: true,
             minimap: true,
+            local_history: true,
+            local_history_days: 30,
+            local_history_mb: 200,
             trim_trailing_whitespace: false,
             insert_final_newline: false,
             auto_reload: true,
@@ -1110,6 +1151,7 @@ impl Default for Terminal {
             copy_on_select: false,
             right_click_copy_paste: true,
             link_detection: true,
+            shell_integration: true,
             shell_order: Vec::new(),
             cli: Vec::new(),
         }
@@ -1123,9 +1165,13 @@ impl Default for General {
             restore_tabs: true,
             language: String::new(),
             show_fallback_notice: true,
+            guide_hidden: false,
             undo_limit: 20,
             log_level: "info".into(),
             double_shift_search: true,
+            notify_done: true,
+            notify_done_after: 10,
+            health_every: 0,
         }
     }
 }
@@ -1150,6 +1196,7 @@ impl Default for Appearance {
             sidebar_widths: std::collections::HashMap::new(),
             dock_height: 220.0,
             ui_zoom: 1.0,
+            density: "comfortable".into(),
             rail_labels: true,
             rail_coloured: false,
             // On, so turning the colours on gives the contrast this was
@@ -1189,6 +1236,7 @@ impl Default for Security {
             relock_after_minutes: 15,
             clear_clipboard_after_seconds: 30,
             remember_master_password_on_this_pc: false,
+            audit_months: 12,
         }
     }
 }

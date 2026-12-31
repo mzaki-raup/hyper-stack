@@ -19,6 +19,8 @@ use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
 use serde::{Deserialize, Serialize};
 
+use super::note_links;
+
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "scratchpad",
     title_key: "tool-scratchpad",
@@ -115,6 +117,7 @@ impl Scratchpad {
             rename_focus: false,
             confirm_delete_folder: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
+            runbook: Default::default(),
             insert_pending: None,
             scanned: None,
             scanning: None,
@@ -122,6 +125,7 @@ impl Scratchpad {
             filter: String::new(),
             last_edit: None,
             confirm_delete: None,
+            gone: Default::default(),
             material: services
                 .settings
                 .read()
@@ -201,6 +205,8 @@ pub struct Scratchpad {
     rename_focus: bool,
     confirm_delete_folder: Option<String>,
     assistant: hs_ui::ai_assistant::AssistantPanel,
+    /// The note's steps and what they last came to (docs §7).
+    runbook: super::scratchpad_runbook::Runbook,
     /// Text to put into the note at the cursor on the next frame.
     insert_pending: Option<String>,
     scanned: Option<Instant>,
@@ -218,9 +224,11 @@ pub struct Scratchpad {
     /// band wears the same note picture as the tab; `header()` is handed
     /// no services, so it is read in `ui()`.
     material: bool,
+    /// Files the notes' links name that the last walk did not find.
+    gone: std::collections::HashSet<String>,
 }
 
-fn notes_dir(s: &Services) -> PathBuf {
+pub(super) fn notes_dir(s: &Services) -> PathBuf {
     s.workspace.read().root().join("notes")
 }
 
@@ -289,6 +297,21 @@ fn collect_notes(dir: &Path, folder: &str, out: &mut Vec<NoteMeta>) {
     }
 }
 
+/// Every note's id and title, newest first, for the Notes menu.
+pub(super) fn titles(dir: &Path, untitled: &str) -> Vec<(String, String)> {
+    list_notes(dir)
+        .into_iter()
+        .map(|n| {
+            let title = if n.title.is_empty() {
+                untitled.to_string()
+            } else {
+                n.title
+            };
+            (n.id, title)
+        })
+        .collect()
+}
+
 /// What a walk of the notes folder finds: everything the sidebar and the
 /// dashboard are drawn from.
 struct Scan {
@@ -298,6 +321,8 @@ struct Scan {
     orders: std::collections::HashMap<String, Vec<String>>,
     collapsed: std::collections::HashSet<String>,
     notes: Vec<NoteMeta>,
+    /// Files the notes' links name that are gone (FEAT-0242).
+    gone: std::collections::HashSet<String>,
 }
 
 /// Walk `dir`: every folder, every note's first 4 KB for its title, and
@@ -317,6 +342,10 @@ fn scan(dir: &Path) -> Scan {
         .collect();
     let collapsed = load_collapsed(dir);
     let notes = order_notes(list_notes(dir), &pins, &order);
+    let gone = dir
+        .parent()
+        .map(|root| note_links::gone(root, &note_links::read(dir)))
+        .unwrap_or_default();
     Scan {
         pins,
         order,
@@ -324,6 +353,7 @@ fn scan(dir: &Path) -> Scan {
         orders,
         collapsed,
         notes,
+        gone,
     }
 }
 
@@ -424,6 +454,61 @@ fn folder_name(wanted: &str) -> Option<String> {
     // Trimming trailing dots also disposes of `.` and `..`.
     let cleaned = cleaned.trim_end_matches(['.', ' ']).trim().to_string();
     (!cleaned.is_empty()).then_some(cleaned)
+}
+
+/// A deleted note, kept in memory while its toast offers Undo
+/// (FEAT-0262). Kept for the process, not by a tab: the tab that
+/// deleted the note may have been showing it, and closed with it.
+struct HeldNote {
+    id: String,
+    at: Instant,
+    path: PathBuf,
+    text: Vec<u8>,
+    modified: Option<SystemTime>,
+    /// Its place among the pinned notes, if it was one.
+    pin: Option<usize>,
+    links: Vec<note_links::Link>,
+}
+
+static HELD_NOTES: std::sync::Mutex<Vec<HeldNote>> = std::sync::Mutex::new(Vec::new());
+
+/// How long a deleted note is kept: its toast's time and a little more,
+/// for an Undo clicked as the toast goes.
+const HELD_FOR: Duration = Duration::from_secs(15);
+
+fn hold_note(note: HeldNote) {
+    let mut held = HELD_NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|h| h.at.elapsed() < HELD_FOR);
+    held.push(note);
+}
+
+fn take_held_note(id: &str) -> Option<HeldNote> {
+    let mut held = HELD_NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|h| h.at.elapsed() < HELD_FOR);
+    let at = held.iter().position(|h| h.id == id)?;
+    Some(held.remove(at))
+}
+
+/// Write a held note back where it was. A file that has appeared there
+/// meanwhile is left alone.
+fn restore_note(held: &HeldNote) -> std::io::Result<()> {
+    if held.path.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            held.path.display().to_string(),
+        ));
+    }
+    if let Some(parent) = held.path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&held.path, &held.text)?;
+    if let Some(at) = held.modified {
+        std::fs::File::options()
+            .write(true)
+            .open(&held.path)?
+            .set_modified(at)?;
+    }
+    Ok(())
 }
 
 /// Saved order of the unpinned notes, in `notes/order.json`.
@@ -1264,6 +1349,7 @@ impl Scratchpad {
         self.orders = found.orders;
         self.collapsed = found.collapsed;
         self.notes = found.notes;
+        self.gone = found.gone;
     }
 
     /// The keys of level `folder` in the order it is drawn.
@@ -1457,6 +1543,7 @@ impl Scratchpad {
         }
         // Every note's tab goes with the folder (BUG-0139).
         for id in &inside {
+            note_links::forget(&root, id);
             cx.actions.push(hs_core::tool::Action::CloseTabsShowing {
                 item: note_item(id),
             });
@@ -1559,6 +1646,17 @@ impl Scratchpad {
     fn delete(&mut self, id: &str, cx: &mut ToolContext) {
         let dir = notes_dir(cx.services);
         let path = find_note(&dir, id).unwrap_or_else(|| note_path(&dir, id));
+        // Kept while the toast offers Undo (FEAT-0262). A note that
+        // cannot be read is deleted all the same, without the offer.
+        let held = std::fs::read(&path).ok().map(|text| HeldNote {
+            id: id.to_string(),
+            at: Instant::now(),
+            modified: std::fs::metadata(&path).and_then(|m| m.modified()).ok(),
+            path: path.clone(),
+            text,
+            pin: self.pins.iter().position(|p| p == id),
+            links: note_links::read(&dir).get(id).cloned().unwrap_or_default(),
+        });
         if let Err(e) = std::fs::remove_file(&path) {
             cx.toast(ToastLevel::Error, e.to_string());
             return;
@@ -1568,6 +1666,7 @@ impl Scratchpad {
         cx.actions.push(hs_core::tool::Action::CloseTabsShowing {
             item: note_item(id),
         });
+        note_links::forget(&dir, id);
         if self.state.id.as_deref() == Some(id) {
             self.state.id = None;
             self.state.text.clear();
@@ -1578,7 +1677,44 @@ impl Scratchpad {
             let _ = save_pins(&notes_dir(cx.services), &self.pins);
         }
         self.rescan_now(cx.services);
-        cx.toast(ToastLevel::Info, cx.services.t("scratchpad-deleted"));
+        match held {
+            Some(held) => {
+                hold_note(held);
+                cx.toast_undo(
+                    cx.services.t("scratchpad-deleted"),
+                    "scratchpad",
+                    format!("scratchpad.undo:{id}"),
+                );
+            }
+            None => cx.toast(ToastLevel::Info, cx.services.t("scratchpad-deleted")),
+        }
+    }
+
+    /// Undo on a deleted note's toast: the file is written again with
+    /// the time it had, so it takes its old row, and its pin and links
+    /// come back with it.
+    fn undo_delete(&mut self, id: &str, cx: &mut ToolContext) {
+        let Some(held) = take_held_note(id) else {
+            return;
+        };
+        let dir = notes_dir(cx.services);
+        if let Err(e) = restore_note(&held) {
+            cx.toast(ToastLevel::Error, e.to_string());
+            return;
+        }
+        if let Some(at) = held.pin {
+            let mut pins = load_pins(&dir);
+            if !pins.contains(&held.id) {
+                pins.insert(at.min(pins.len()), held.id.clone());
+                let _ = save_pins(&dir, &pins);
+            }
+            self.pins = pins;
+        }
+        for link in held.links {
+            let _ = note_links::add(&dir, &held.id, link);
+        }
+        self.rescan_now(cx.services);
+        cx.toast(ToastLevel::Success, cx.services.t("scratchpad-restored"));
     }
 
     fn editor(&mut self, ui: &mut egui::Ui) {
@@ -1637,22 +1773,8 @@ impl Scratchpad {
     /// left as written rather than refused. A link the reader clicks
     /// is returned, to be opened as a page in the Browser activity
     /// (owner's requirement, 2026-10-29).
-    fn preview(&self, ui: &mut egui::Ui, theme: &Theme, s: &Services) -> Option<String> {
-        let style = hs_editor::markdown::MarkdownStyle {
-            dark: theme.dark,
-            text: theme.text,
-            muted: theme.text_muted,
-            link: theme.secondary,
-            code_bg: theme.surface,
-            quote_bar: theme.border,
-            base_size: 14.0,
-        };
-        // Resolved once per frame; the note is small and the lookup is
-        // a map walk, so this is cheaper than caching it against edits.
-        let text = s
-            .environments
-            .read()
-            .substitute_lenient(&self.state.text, None);
+    fn preview(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) -> Option<String> {
+        let style = preview_style(theme);
         egui::ScrollArea::vertical()
             .id_salt("scratchpad-preview")
             .auto_shrink([false, false])
@@ -1661,11 +1783,11 @@ impl Scratchpad {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
-                        if text.trim().is_empty() {
+                        if self.state.text.trim().is_empty() {
                             ui.label(egui::RichText::new("…").color(theme.text_muted));
                             None
                         } else {
-                            hs_editor::markdown::render(ui, &text, &style).link_clicked
+                            self.runbook.show(ui, theme, s, &self.state.text, &style)
                         }
                     })
                     .inner
@@ -1674,7 +1796,179 @@ impl Scratchpad {
     }
 }
 
+pub(super) fn preview_style(theme: &Theme) -> hs_editor::markdown::MarkdownStyle {
+    hs_editor::markdown::MarkdownStyle {
+        dark: theme.dark,
+        text: theme.text,
+        muted: theme.text_muted,
+        link: theme.secondary,
+        code_bg: theme.surface,
+        quote_bar: theme.border,
+        base_size: 14.0,
+    }
+}
+
+/// The kinds of step Add Step offers: the block's language, its glyph and
+/// its name (docs/tools/scratchpad.md §7).
+const STEPS: [(&str, &str, &str); 4] = [
+    ("sql", ph::DATABASE, "runbook-kind-sql"),
+    ("bash", ph::TERMINAL_WINDOW, "runbook-kind-bash"),
+    ("http", ph::GLOBE, "runbook-kind-http"),
+    ("restart", ph::ARROWS_CLOCKWISE, "runbook-kind-restart"),
+];
+
 impl Scratchpad {
+    /// Write a step of `lang` for the connection `on` into the note, and
+    /// show the note with its preview.
+    fn add_step(&mut self, lang: &str, on: &str) {
+        let code = match lang {
+            "sql" => "select 1",
+            "bash" => "uptime",
+            "http" => "GET {{base_url}}/health",
+            _ => "",
+        };
+        let step = hs_core::runbook::Step {
+            lang: lang.into(),
+            on: on.into(),
+            code: code.into(),
+        };
+        self.insert_pending = Some(step.block());
+        self.state.view = View::Split;
+    }
+
+    /// Add Step: a kind, then the connection it runs on.
+    fn add_step_menu(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+        let mut add = None;
+        let label = format!("{} {}", ph::PLAY_CIRCLE, s.t("runbook-add"));
+        ui.menu_button(label, |ui| {
+            for (i, (lang, icon, key)) in STEPS.into_iter().enumerate() {
+                let mark = form::Mark::glyph(icon, Some(hs_ui::palette8::by_index(i)));
+                let Some(runner) = s.runbook.for_lang(lang) else {
+                    continue;
+                };
+                if !runner.needs_connection() {
+                    if form::mark_selectable(ui, false, mark, s.t(key)).clicked() {
+                        add = Some((lang, String::new()));
+                        ui.close();
+                    }
+                    continue;
+                }
+                form::mark_menu_button(ui, mark, s.t(key), |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(360.0)
+                        .show(ui, |ui| {
+                            let conns = s.connections.read();
+                            let mut any = false;
+                            for c in conns.all().iter().filter(|c| runner.handles(&c.kind)) {
+                                any = true;
+                                let icon = hs_ui::icons::profile_conn_icon(c);
+                                let mark = form::Mark::conn(icon, theme);
+                                if form::mark_selectable(ui, false, mark, &c.name).clicked() {
+                                    add = Some((lang, c.name.clone()));
+                                    ui.close();
+                                }
+                            }
+                            if !any {
+                                ui.colored_label(theme.text_muted, s.t("runbook-add-none"));
+                            }
+                        });
+                });
+            }
+        })
+        .response
+        .tip(s.t("runbook-add-tip"));
+        if let Some((lang, on)) = add {
+            self.add_step(lang, &on);
+        }
+    }
+
+    /// Link To: the connections this note can be about. An issue or a saved
+    /// query is linked from its own tab (docs §8).
+    fn link_menu(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let s = cx.services;
+        let mut picked = None;
+        ui.menu_button(format!("{} {}", ph::LINK, s.t("scratchpad-link")), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = form::MENU_ROW_GAP;
+                    for c in s.connections.read().all() {
+                        let mark = form::Mark::conn(hs_ui::icons::profile_conn_icon(c), theme);
+                        if form::mark_selectable(ui, false, mark, &c.name).clicked() {
+                            picked = Some(c.id.clone());
+                            ui.close();
+                        }
+                    }
+                });
+            ui.separator();
+            ui.colored_label(theme.text_muted, s.t("scratchpad-link-hint"));
+        })
+        .response
+        .tip(s.t("scratchpad-link-tip"));
+        // A note never saved has no id for the link to be kept by.
+        if let Some(link) = picked.and_then(|id| note_links::connection(s, &id))
+            && (self.state.id.is_some() || self.save(cx))
+            && let Some(id) = &self.state.id
+            && let Err(e) = note_links::add(&notes_dir(s), id, link)
+        {
+            cx.toast(ToastLevel::Error, e.to_string());
+        }
+    }
+
+    /// What the note is about, above its text: each opens where it lives.
+    /// A deleted connection or query takes its link along; the note stays.
+    fn links_row(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let s = cx.services;
+        let Some(id) = self.state.id.clone() else {
+            return;
+        };
+        let dir = notes_dir(s);
+        let all = note_links::read(&dir);
+        let Some(of) = all.get(&id) else {
+            return;
+        };
+        let (live, dead): (Vec<_>, Vec<_>) = of
+            .iter()
+            .partition(|l| note_links::is_there(s, l, &self.gone));
+        // No connection at all is more likely a file that was not read
+        // than every one deleted: hidden then, but kept.
+        let mut drop: Vec<String> = Vec::new();
+        if !s.connections.read().all().is_empty() {
+            drop.extend(dead.iter().map(|l| l.about.uri.clone()));
+        }
+        if !live.is_empty() {
+            ui.add_space(form::PANE_GAP);
+            form::centred_row_wrapped(ui, |ui| {
+                ui.add_space(form::PANE_MARGIN);
+                hs_ui::toolbar::label(ui, s.t("scratchpad-about"));
+                for link in live {
+                    let mark = note_links::mark(s, theme, link);
+                    let title = hs_core::presentation::shown(&link.about.title).to_string();
+                    if form::mark_selectable(ui, false, mark, title)
+                        .tip(s.t("scratchpad-about-open"))
+                        .clicked()
+                    {
+                        cx.open(&link.tool, Some(note_links::request(link)));
+                    }
+                    if form::icon_button(ui, theme, ph::X, 12.0, false)
+                        .tip(s.t("scratchpad-about-remove"))
+                        .clicked()
+                    {
+                        drop.push(link.about.uri.clone());
+                    }
+                    ui.add_space(form::ROW_GAP);
+                }
+            });
+            ui.add_space(form::PANE_GAP);
+            ui.separator();
+        }
+        if !drop.is_empty()
+            && let Err(e) = note_links::retain(&dir, &id, |l| !drop.contains(&l.about.uri))
+        {
+            cx.toast(ToastLevel::Error, e.to_string());
+        }
+    }
+
     /// Re-read the note file's created and modified times for the header
     /// band - at most twice a second, and only when the note changed.
     ///
@@ -2096,6 +2390,8 @@ impl Tool for Scratchpad {
                 self.toggle_pin(&id, cx);
             }
         }
+        self.add_step_menu(ui, &theme, s);
+        self.link_menu(ui, &theme, cx);
         if hs_ui::toolbar::btn(ui, &theme, ph::DOWNLOAD_SIMPLE, &s.t("download"))
             .tip(s.t("scratchpad-download-tip"))
             .clicked()
@@ -2181,6 +2477,7 @@ impl Tool for Scratchpad {
         // room for the note and steps aside in a narrow window, instead of a
         // fixed 390 px cut that left the column looking like it floated.
         let (mut main, panel) = hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
+        self.links_row(&mut main, &theme, cx);
         let mut link: Option<String> = None;
         match self.state.view {
             View::Edit => self.editor(&mut main),
@@ -2269,6 +2566,31 @@ impl Tool for Scratchpad {
                 shortcut_action: None,
             },
             CommandDescriptor {
+                id: "scratchpad.run_next".into(),
+                title: "Scratchpad: Run Next Step".into(),
+                shortcut_action: Some("scratchpad.run_next".into()),
+            },
+            CommandDescriptor {
+                id: "scratchpad.add_sql".into(),
+                title: "Scratchpad: Add SQL Step".into(),
+                shortcut_action: None,
+            },
+            CommandDescriptor {
+                id: "scratchpad.add_bash".into(),
+                title: "Scratchpad: Add SSH Command Step".into(),
+                shortcut_action: None,
+            },
+            CommandDescriptor {
+                id: "scratchpad.add_http".into(),
+                title: "Scratchpad: Add API Request Step".into(),
+                shortcut_action: None,
+            },
+            CommandDescriptor {
+                id: "scratchpad.add_restart".into(),
+                title: "Scratchpad: Add Container Restart Step".into(),
+                shortcut_action: None,
+            },
+            CommandDescriptor {
                 id: "scratchpad.ai".into(),
                 title: "Scratchpad: Toggle AI Assistant".into(),
                 shortcut_action: None,
@@ -2277,6 +2599,10 @@ impl Tool for Scratchpad {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        if let Some(note) = id.strip_prefix("scratchpad.undo:") {
+            self.undo_delete(note, cx);
+            return true;
+        }
         match id {
             "scratchpad.save" => {
                 if self.save(cx) {
@@ -2295,6 +2621,22 @@ impl Tool for Scratchpad {
             "scratchpad.clear" => {
                 self.state.text.clear();
                 self.last_edit = Some(Instant::now());
+                true
+            }
+            "scratchpad.run_next" => {
+                let theme = Theme::from_settings(&cx.services.settings.read().appearance);
+                if self.state.view == View::Edit {
+                    self.state.view = View::Split;
+                }
+                let style = preview_style(&theme);
+                self.runbook.run_next(&self.state.text, cx.services, &style);
+                true
+            }
+            "scratchpad.add_sql"
+            | "scratchpad.add_bash"
+            | "scratchpad.add_http"
+            | "scratchpad.add_restart" => {
+                self.add_step(id.trim_start_matches("scratchpad.add_"), "");
                 true
             }
             "scratchpad.ai" => {
@@ -2369,6 +2711,7 @@ impl Tool for Scratchpad {
                     };
                     return match std::fs::read_to_string(&path) {
                         Ok(text) => {
+                            self.runbook.clear();
                             self.state.id = Some(id.to_string());
                             self.saved = text.clone();
                             self.state.text = text;
@@ -2384,6 +2727,7 @@ impl Tool for Scratchpad {
                 let path = uri.strip_prefix("file://").unwrap_or(&uri);
                 match std::fs::read_to_string(path) {
                     Ok(t) => {
+                        self.runbook.clear();
                         self.state.id = None;
                         self.saved.clear();
                         self.state.text = t;
@@ -2480,6 +2824,89 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// FEAT-0262: a deleted note's toast offers Undo, and Undo - run by
+    /// another Scratchpad tab, since the one that deleted it may have
+    /// closed - puts the file back with its text, its time and its pin.
+    #[test]
+    fn an_undone_delete_puts_the_note_back_as_it_was() {
+        use std::sync::Arc;
+
+        use hs_core::paths::DataDir;
+        use hs_core::runtime::NoopWaker;
+        use hs_core::secrets::KdfParams;
+        use hs_core::tool::Action;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        let dir = notes_dir(s);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = note_path(&dir, "undo-me");
+        std::fs::write(&path, "# Kept\n\nevery word").unwrap();
+        let then = SystemTime::now() - Duration::from_secs(86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        save_pins(&dir, &["first".into(), "undo-me".into(), "last".into()]).unwrap();
+
+        let mut pad = Scratchpad::new(s, State::default(), None);
+        pad.pins = load_pins(&dir);
+        let mut actions = Vec::new();
+        let mut cx = ToolContext {
+            services: s,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut actions,
+            is_home: true,
+        };
+        pad.delete("undo-me", &mut cx);
+        assert!(!path.exists(), "the delete is a delete");
+        assert_eq!(load_pins(&dir), ["first", "last"]);
+        let command = actions
+            .iter()
+            .find_map(|a| match a {
+                Action::ToastUndo {
+                    factory_id,
+                    command,
+                    ..
+                } if factory_id == "scratchpad" => Some(command.clone()),
+                _ => None,
+            })
+            .expect("the toast offers Undo");
+
+        // Another tab runs the Undo.
+        let mut other = Scratchpad::new(s, State::default(), None);
+        let mut actions = Vec::new();
+        let mut cx = ToolContext {
+            services: s,
+            tab_id: 2,
+            env_id: None,
+            actions: &mut actions,
+            is_home: true,
+        };
+        assert!(other.run_command(&command, &mut cx));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# Kept\n\nevery word"
+        );
+        let back = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let apart = back
+            .duration_since(then)
+            .or_else(|_| then.duration_since(back))
+            .unwrap();
+        assert!(apart < Duration::from_secs(2), "its time came back with it");
+        assert_eq!(load_pins(&dir), ["first", "undo-me", "last"]);
+
+        // Once undone, the same Undo does nothing more.
+        std::fs::write(&path, "edited since").unwrap();
+        assert!(other.run_command(&command, &mut cx));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited since");
+    }
+
     /// BUG-0090: asking for a rescan does not read the folder on the UI
     /// thread. The call comes back with the list as it was - nothing of
     /// the walk is applied by it - and the notes are there once the walk's
@@ -2518,6 +2945,83 @@ mod tests {
         assert_eq!(ids, ["inner", "top"]);
         assert_eq!(pad.folders, ["Work"]);
         assert!(pad.scanning.is_none());
+    }
+
+    /// FEAT-0242: a note shows what it is about; a deleted connection takes
+    /// the link along and leaves the note.
+    #[test]
+    fn a_deleted_connection_drops_the_link_and_leaves_the_note() {
+        use std::sync::Arc;
+
+        use hs_core::connections::ConnectionProfile;
+        use hs_core::paths::DataDir;
+        use hs_core::runtime::NoopWaker;
+        use hs_core::secrets::KdfParams;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        let conn = |name: &str| {
+            let p = ConnectionProfile {
+                name: name.into(),
+                kind: "redis".into(),
+                ..Default::default()
+            };
+            s.connections.write().upsert(p.clone()).unwrap();
+            p.id
+        };
+        let (cache, other) = (conn("Shop Cache"), conn("Other"));
+        let mut actions = Vec::new();
+        let link = note_links::connection(s, &cache).unwrap();
+        assert_eq!(link.tool, "redis");
+        note_links::new_note(s, link, &mut actions);
+        let dir = notes_dir(s);
+        let id = list_notes(&dir)[0].id.clone();
+        assert_eq!(list_notes(&dir)[0].title, "Shop Cache");
+        note_links::add(&dir, &id, note_links::connection(s, &other).unwrap()).unwrap();
+
+        let text = std::fs::read_to_string(note_path(&dir, &id)).unwrap();
+        let state = State {
+            id: Some(id.clone()),
+            text,
+            view: View::Edit,
+            environment: None,
+        };
+        let pad = Scratchpad::new(s, state, None);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 600.0))
+            .build_ui_state(
+                |ui, (pad, fonts): &mut (Scratchpad, bool)| {
+                    if !*fonts {
+                        hs_ui::fonts::install(ui.ctx(), &Default::default());
+                        *fonts = true;
+                        return;
+                    }
+                    let mut actions = Vec::new();
+                    let mut cx = ToolContext {
+                        services: s,
+                        tab_id: 1,
+                        env_id: None,
+                        actions: &mut actions,
+                        is_home: false,
+                    };
+                    pad.ui(ui, &mut cx);
+                },
+                (pad, false),
+            );
+        use egui_kittest::kittest::Queryable;
+        h.run_steps(3);
+        assert!(h.query_by_label("Shop Cache").is_some());
+        assert!(h.query_by_label("Other").is_some());
+
+        s.connections.write().remove(&cache).unwrap();
+        h.run_steps(3);
+        assert!(h.query_by_label("Shop Cache").is_none());
+        assert!(h.query_by_label("Other").is_some());
+        let kept = std::fs::read_to_string(dir.join("links.json")).unwrap();
+        assert!(!kept.contains(&cache) && kept.contains(&other), "{kept}");
+        assert!(note_path(&dir, &id).is_file(), "the note stays");
     }
 
     /// A save looks for the note only when it is no longer where it was.

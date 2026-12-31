@@ -10,7 +10,9 @@ use parking_lot::Mutex;
 pub enum Verdict {
     Known,
     Unknown,
-    /// A key is on file but a different one was presented.
+    /// A key is on file but a different one was presented, of the same
+    /// type or another: whoever sits between could offer another type on
+    /// purpose, to be asked about as a first connection (BUG-0212).
     Changed {
         stored: String,
     },
@@ -64,11 +66,11 @@ impl KnownHosts {
         {
             return Verdict::Known;
         }
-        match same_host.iter().find(|(_, a, _)| a == algorithm) {
-            Some((_, _, k)) => Verdict::Changed { stored: k.clone() },
-            // Different algorithm than the one on file: treat as unknown (new key type).
-            None => Verdict::Unknown,
-        }
+        let (_, _, k) = same_host
+            .iter()
+            .find(|(_, a, _)| a == algorithm)
+            .unwrap_or(&same_host[0]);
+        Verdict::Changed { stored: k.clone() }
     }
 
     /// Remember (or replace) the key for a host and write the file.
@@ -106,6 +108,24 @@ impl KnownHosts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0212: a key of a type not on file is no first connection.
+    #[test]
+    fn a_key_of_another_type_counts_as_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let kh = KnownHosts::load(&dir.path().join("known_hosts"));
+        kh.trust("web", 22, "ssh-ed25519", "AAAA");
+        assert_eq!(
+            kh.check("web", 22, "ssh-rsa", "CCCC"),
+            Verdict::Changed {
+                stored: "AAAA".into()
+            }
+        );
+        // Once the user trusts it, both are on file.
+        kh.trust("web", 22, "ssh-rsa", "CCCC");
+        assert_eq!(kh.check("web", 22, "ssh-rsa", "CCCC"), Verdict::Known);
+        assert_eq!(kh.check("web", 22, "ssh-ed25519", "AAAA"), Verdict::Known);
+    }
 
     #[test]
     fn trust_check_change_and_persist() {

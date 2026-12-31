@@ -146,6 +146,9 @@ pub struct RedisTool {
     fields: RedisFields,
     /// Expanded group paths in the key tree.
     open_groups: std::collections::HashSet<String>,
+    /// The tree's rows, and the tree they were made from; `None` after a
+    /// group was opened or closed (BUG-0216).
+    tree_rows: Option<(u64, Arc<Vec<keytree::Row>>)>,
     /// The string editor's buffer, and whether it differs from the server.
     editor: String,
     editing: bool,
@@ -159,6 +162,8 @@ pub struct RedisTool {
     /// (key, when the TTL was read, what it was): the header counts down
     /// between reads rather than standing still.
     ttl_read: Option<(String, std::time::Instant, i64)>,
+    /// The open key read again on a beat (FEAT-0237).
+    watch: crate::watch::Watch,
     /// Review-only assistant (ADR-019): it reads the open key and the
     /// console, and its commands can be inserted but never run by it.
     assistant: hs_ui::ai_assistant::AssistantPanel,
@@ -166,6 +171,12 @@ pub struct RedisTool {
     pub(crate) depth: crate::depth::DepthState,
     /// The Keys tab's key column is shown (the toolbar's first item).
     show_keys: bool,
+}
+
+impl Drop for RedisTool {
+    fn drop(&mut self) {
+        self.let_go();
+    }
 }
 
 impl RedisTool {
@@ -188,6 +199,7 @@ impl RedisTool {
             env_name: String::new(),
             fields: RedisFields::default(),
             open_groups: Default::default(),
+            tree_rows: None,
             editor: String::new(),
             editing: false,
             popup: None,
@@ -197,6 +209,7 @@ impl RedisTool {
             table: TableState::default(),
             rows: Vec::new(),
             ttl_read: None,
+            watch: Default::default(),
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             depth: Default::default(),
             show_keys: true,
@@ -299,16 +312,46 @@ impl RedisTool {
         ) {
             self.follow(name, protected);
         }
+        self.shared.lock().read_only = self.read_only();
+    }
+
+    /// End what runs for this tab: its session, a scan, the big-key finder
+    /// and a subscription. Each holds `shared`, so none ends by itself
+    /// (BUG-0215).
+    fn let_go(&mut self) {
+        self.cmd = None;
+        if let Some(f) = self.scan_flag.take() {
+            f.store(false, Ordering::Relaxed);
+        }
+        let mut sh = self.shared.lock();
+        sh.closed = true;
+        sh.pubsub_stop = None;
+    }
+
+    /// The tree's rows, made again only when the tree or its open groups
+    /// have changed.
+    fn tree_rows(&mut self) -> Arc<Vec<keytree::Row>> {
+        let sh = self.shared.lock();
+        let version = sh.tree.version();
+        if let Some((at, rows)) = &self.tree_rows
+            && *at == version
+        {
+            return rows.clone();
+        }
+        let rows = Arc::new(sh.tree.rows(&|p| self.open_groups.contains(p)));
+        self.tree_rows = Some((version, rows.clone()));
+        rows
     }
 
     fn connect(&mut self, s: &Services) {
-        self.cmd = None; // closes the old session
+        self.let_go();
         self.shared = Arc::new(Mutex::new(Shared::default()));
         self.conn_error = None;
         self.waiting_for_vault = false;
         self.popup = None;
         self.allow_ask.cancel();
         self.open_groups.clear();
+        self.tree_rows = None;
         let Some(id) = self.state.conn_id.clone() else {
             return;
         };
@@ -402,6 +445,7 @@ impl RedisTool {
             future,
             self.shared.clone(),
             fields.delimiter.clone(),
+            self.audit(s),
         );
         self.cmd = Some(tx);
         self.scan_flag = Some(flag);
@@ -429,26 +473,43 @@ impl RedisTool {
         self.state.tab = Tab::Keys;
         self.editing = false;
         self.table = TableState::default();
+        self.watch.restart();
         self.send(Cmd::Open {
             key: key.to_string(),
         });
     }
 
-    /// Ask before a write the guards cover, or run it now.
-    fn guarded_write(&mut self, w: Write, cx: &mut ToolContext) {
-        if self.read_only() {
-            let key = if self.read_only_profile {
-                "redis-refused-read-only"
-            } else {
-                "redis-refused-protected"
-            };
-            cx.toast(
-                ToastLevel::Error,
-                cx.services.i18n.t_args(key, &[("env", &self.env_name)]),
-            );
-            return;
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("redis", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
+    /// Say why `cmd` is refused here, and record that it was.
+    fn refuse(&self, cmd: &Cmd, cx: &mut ToolContext) {
+        let key = if self.read_only_profile {
+            "redis-refused-read-only"
+        } else {
+            "redis-refused-protected"
+        };
+        let why = cx.services.i18n.t_args(key, &[("env", &self.env_name)]);
+        if let Some(w) = runner::written(cmd) {
+            self.audit(cx.services)
+                .refused(&w.verb, &w.target, &w.detail, &why);
         }
-        self.send(Cmd::Run(w));
+        cx.toast(ToastLevel::Error, why);
+    }
+
+    /// Send a write, unless the guards refuse it.
+    pub(crate) fn guarded(&mut self, cmd: Cmd, cx: &mut ToolContext) {
+        if self.read_only() {
+            self.refuse(&cmd, cx);
+        } else {
+            self.send(cmd);
+        }
+    }
+
+    fn guarded_write(&mut self, w: Write, cx: &mut ToolContext) {
+        self.guarded(Cmd::Run(w), cx);
     }
 }
 
@@ -674,6 +735,10 @@ impl Tool for RedisTool {
             c("redis.key_column", "Redis: Toggle Key Column"),
             c("redis.scan", "Redis: Scan Keys"),
             c("redis.stop", "Redis: Stop the Scan"),
+            CommandDescriptor {
+                shortcut_action: Some("redis.watch".into()),
+                ..c("redis.watch", "Redis: Watch the Open Key")
+            },
             c("redis.console", "Redis: Console"),
             c("redis.info", "Redis: Server Info"),
             c("redis.pubsub", "Redis: Pub/Sub"),
@@ -704,6 +769,12 @@ impl Tool for RedisTool {
                 if let Some(f) = &self.scan_flag {
                     f.store(false, Ordering::Relaxed);
                 }
+                true
+            }
+            "redis.watch" => {
+                self.watch.on = !self.watch.on;
+                self.watch.restart();
+                self.state.tab = Tab::Keys;
                 true
             }
             "redis.console" => {
@@ -1288,7 +1359,11 @@ impl RedisTool {
                 }
             });
         });
-        let count_text = if scanning {
+        let capped = self.shared.lock().capped;
+        let count_text = if capped {
+            s.i18n
+                .t_args("redis-scan-capped", &[("n", &found.to_string())])
+        } else if scanning {
             s.i18n
                 .t_args("redis-scanning", &[("n", &found.to_string())])
         } else {
@@ -1320,28 +1395,24 @@ impl RedisTool {
             return;
         }
         // The tree itself.
-        let rows = {
-            let sh = self.shared.lock();
-            sh.tree.rows(&|p| self.open_groups.contains(p))
-        };
+        let rows = self.tree_rows();
+        // The row is the name button's height before it opens, so the
+        // caret, picture, name and badge share one middle line; set inside
+        // the row, the 16 px picture was centred on a shorter row and sat
+        // high (owner, 2026-11-07).
+        let row_h =
+            ui.text_style_height(&egui::TextStyle::Body) + 2.0 * ui.spacing().button_padding.y;
         let selected = self.state.open_key.clone();
         let mut to_open: Option<String> = None;
         let mut toggle: Option<String> = None;
         let mut popup: Option<Popup> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for row in &rows {
+            .show_rows(ui, row_h, rows.len(), |ui, range| {
+                for row in rows.get(range).unwrap_or_default() {
                     // One step per level, from the column's own left edge.
                     let indent = 14.0 * row.depth as f32;
                     let is_selected = !row.is_group && selected.as_deref() == Some(&row.path);
-                    // The row is the name button's height before it opens,
-                    // so the caret, picture, name and badge share one middle
-                    // line; set inside the row, the 16 px picture was
-                    // centred on a shorter row and sat high (owner,
-                    // 2026-11-07).
-                    let row_h = ui.text_style_height(&egui::TextStyle::Body)
-                        + 2.0 * ui.spacing().button_padding.y;
                     let saved_h = ui.spacing().interact_size.y;
                     ui.spacing_mut().interact_size.y = row_h;
                     ui.horizontal(|ui| {
@@ -1494,10 +1565,11 @@ impl RedisTool {
                     form::hint(ui, &theme, &s.t("redis-no-keys"));
                 }
             });
-        if let Some(p) = toggle
-            && !self.open_groups.remove(&p)
-        {
-            self.open_groups.insert(p);
+        if let Some(p) = toggle {
+            self.tree_rows = None;
+            if !self.open_groups.remove(&p) {
+                self.open_groups.insert(p);
+            }
         }
         if let Some(k) = to_open {
             self.open_key(&k);
@@ -1536,6 +1608,7 @@ impl RedisTool {
     fn value_pane(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
+        self.watch_key(ui.ctx(), cx);
         let (info, page) = {
             let sh = self.shared.lock();
             (sh.open_key.clone(), sh.page.clone())
@@ -1607,7 +1680,7 @@ impl RedisTool {
         // Air under the header rule, and buttons with the toolbar's
         // padding rather than egui's tight default (CR-0031).
         ui.add_space(form::PANE_GAP);
-        ui.horizontal_wrapped(|ui| {
+        form::centred_row_wrapped(ui, |ui| {
             ui.spacing_mut().button_padding = hs_ui::toolbar::BUTTON_PADDING;
             ui.spacing_mut().item_spacing.x = form::PANE_GAP;
             if named_button(ui, ph::ARROWS_CLOCKWISE, &s.t("redis-reload")).clicked() {
@@ -1642,6 +1715,25 @@ impl RedisTool {
                     typed: String::new(),
                 });
             }
+            let text = format!("{} {}", ph::EYE, s.t("redis-watch"));
+            if form::toggle_button(ui, &mut self.watch.on, &text)
+                .tip(s.t("redis-watch-tip"))
+                .clicked()
+            {
+                self.watch.restart();
+            }
+            if self.watch.on {
+                hs_ui::toolbar::label(ui, s.t("redis-watch-every"));
+                let secs = |n: u64| s.i18n.t_args("redis-watch-secs", &[("n", &n.to_string())]);
+                egui::ComboBox::from_id_salt("redis-watch-every")
+                    .width(90.0)
+                    .selected_text(secs(self.watch.every))
+                    .show_ui(ui, |ui| {
+                        for n in crate::watch::BEATS {
+                            form::selectable_value(ui, &mut self.watch.every, n, secs(n));
+                        }
+                    });
+            }
             if kind.is_collection()
                 && named_button(ui, ph::PLUS, &s.t("redis-add-member")).clicked()
             {
@@ -1655,6 +1747,7 @@ impl RedisTool {
             }
         });
         ui.add_space(form::PANE_GAP);
+        self.watch_line(ui, s, &theme);
         match &page {
             Some(ValuePage::Text { bytes, total }) => {
                 let decoded = value::decode(bytes);
@@ -1758,14 +1851,21 @@ impl RedisTool {
                     theme: &theme,
                     columns: &columns,
                     rows: &self.rows,
-                    row_height: hs_ui::table::ROW_HEIGHT,
+                    row_height: hs_ui::table::row_height(),
                     show_filter: true,
                     copy_row_label: &s.t("redis-copy-row"),
                     built_in_menu: true,
                     row_icons: None,
                     empty_hint: Some(&empty_label),
                 };
-                let resp = table.show(ui, &mut self.table);
+                let found = self.watch.found.as_ref().filter(|_| self.watch.on);
+                let resp = table.show_coloured(ui, &mut self.table, &|row, _| {
+                    use hs_core::fielddiff::Kind;
+                    found?.rows.get(&row).map(|k| match k {
+                        Kind::Added => theme.success,
+                        _ => theme.warning,
+                    })
+                });
                 if let Some(text) = resp.copied {
                     ui.ctx().copy_text(text);
                 }
@@ -1814,6 +1914,84 @@ impl RedisTool {
             None => {
                 ui.spinner();
             }
+        }
+    }
+
+    /// Take what the watch's last read brought and ask for the next, on its
+    /// beat. Nothing is asked for while a value is being edited.
+    fn watch_key(&mut self, ctx: &egui::Context, cx: &mut ToolContext) {
+        if !self.watch.on {
+            return;
+        }
+        let s = cx.services;
+        let (open, came) = {
+            let mut sh = self.shared.lock();
+            let open = sh.open_key.as_ref().map(|k| k.key.clone());
+            (open, sh.watched.take())
+        };
+        let Some(open) = open else {
+            return;
+        };
+        match came {
+            // Asked for before another key was opened.
+            Some((key, _)) if key != open => {}
+            Some((_, Ok((info, page)))) => {
+                self.watch.waiting = false;
+                let new = self.watch.read(s, &page);
+                let mut sh = self.shared.lock();
+                self.ttl_read = None;
+                sh.open_key = Some(info);
+                if new {
+                    sh.page = Some(page);
+                }
+            }
+            Some((_, Err(e))) => {
+                self.watch = Default::default();
+                let text = s.i18n.t_args("redis-watch-stopped", &[("error", &e)]);
+                cx.toast(ToastLevel::Error, text);
+                return;
+            }
+            None => {}
+        }
+        if self.editing || self.popup.is_some() {
+            return;
+        }
+        let (due, again) = self.watch.due();
+        if due && !self.send(Cmd::Watch { key: open }) {
+            self.watch.waiting = false;
+        }
+        ctx.request_repaint_after(again);
+    }
+
+    /// What the watch saw change last, under the key's buttons.
+    fn watch_line(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+        if !self.watch.on {
+            return;
+        }
+        let text = match &self.watch.found {
+            None => s.t("redis-watch-none"),
+            Some(f) if f.whole => s.i18n.t_args("redis-watch-whole", &[("time", &f.at)]),
+            Some(f) => s.i18n.t_args(
+                "redis-watch-found",
+                &[
+                    ("time", &f.at),
+                    ("changed", &f.changed.to_string()),
+                    ("added", &f.added.to_string()),
+                    ("removed", &f.removed.to_string()),
+                ],
+            ),
+        };
+        form::hint(ui, theme, &text);
+        ui.add_space(form::ROW_GAP);
+        if !self.watch.text.is_empty() {
+            egui::Panel::bottom("redis-watch-text")
+                .resizable(true)
+                .default_size(220.0)
+                .size_range(120.0..=600.0)
+                .show(ui, |ui| {
+                    ui.add_space(form::PANE_GAP);
+                    self.watch.text.show(ui, s, theme);
+                });
         }
     }
 
@@ -1956,16 +2134,7 @@ impl RedisTool {
     fn run_console(&mut self, line: String, args: Vec<String>, cx: &mut ToolContext) {
         let class = console::classify(&args);
         if class.writes() && self.read_only() {
-            let key = if self.read_only_profile {
-                "redis-refused-read-only"
-            } else {
-                "redis-refused-protected"
-            };
-            cx.toast(
-                ToastLevel::Error,
-                cx.services.i18n.t_args(key, &[("env", &self.env_name)]),
-            );
-            return;
+            return self.refuse(&Cmd::Console { line, args }, cx);
         }
         match class {
             Class::Dangerous | Class::Blocking => {
@@ -2039,7 +2208,6 @@ impl RedisTool {
 
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
-        let env_name = self.env_name.clone();
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let Some(popup) = self.popup.take() else {
             return;
@@ -2119,15 +2287,7 @@ impl RedisTool {
                 if go {
                     let keys = std::mem::take(keys);
                     self.shared.lock().prefix_count = None;
-                    if self.read_only() {
-                        cx.toast(
-                            ToastLevel::Error,
-                            s.i18n
-                                .t_args("redis-refused-protected", &[("env", &env_name)]),
-                        );
-                    } else {
-                        self.send(Cmd::Delete { keys });
-                    }
+                    self.guarded(Cmd::Delete { keys }, cx);
                     close = true;
                 }
                 if close {
@@ -2199,20 +2359,13 @@ impl RedisTool {
                     });
                 });
                 if go {
-                    if self.read_only() {
-                        cx.toast(
-                            ToastLevel::Error,
-                            s.i18n
-                                .t_args("redis-refused-protected", &[("env", &env_name)]),
-                        );
-                    } else {
-                        self.send(Cmd::Bulk {
-                            action: *action,
-                            keys: std::mem::take(keys),
-                            pattern: pattern.clone(),
-                            arg: arg.clone(),
-                        });
-                    }
+                    let cmd = Cmd::Bulk {
+                        action: *action,
+                        keys: std::mem::take(keys),
+                        pattern: pattern.clone(),
+                        arg: arg.clone(),
+                    };
+                    self.guarded(cmd, cx);
                     close = true;
                 }
                 if close {
@@ -2241,15 +2394,7 @@ impl RedisTool {
                     });
                 });
                 if go {
-                    if self.read_only() {
-                        cx.toast(
-                            ToastLevel::Error,
-                            s.i18n
-                                .t_args("redis-refused-protected", &[("env", &env_name)]),
-                        );
-                    } else {
-                        self.send(Cmd::KillClient { id: id.clone() });
-                    }
+                    self.guarded(Cmd::KillClient { id: id.clone() }, cx);
                     close = true;
                 }
                 if close {
@@ -2605,18 +2750,11 @@ impl RedisTool {
                 if go {
                     // Asked again: the environment may have changed while
                     // the dialog was open (BUG-0108).
-                    if self.read_only() {
-                        cx.toast(
-                            ToastLevel::Error,
-                            s.i18n
-                                .t_args("redis-refused-protected", &[("env", &env_name)]),
-                        );
-                    } else {
-                        self.send(Cmd::Console {
-                            line: line.clone(),
-                            args: args.clone(),
-                        });
-                    }
+                    let cmd = Cmd::Console {
+                        line: line.clone(),
+                        args: args.clone(),
+                    };
+                    self.guarded(cmd, cx);
                     close = true;
                 }
                 if close {
@@ -2631,6 +2769,41 @@ impl RedisTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0215: closing a tab ends its scan and its subscription, which
+    /// hold the tab's state themselves.
+    #[test]
+    fn closing_a_tab_ends_what_runs_for_it() {
+        let mut t = RedisTool::new(State::default());
+        let flag: ScanFlag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        t.scan_flag = Some(flag.clone());
+        let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+        t.shared.lock().pubsub_stop = Some(stop);
+        let shared = t.shared.clone();
+        drop(t);
+        assert!(!flag.load(Ordering::Relaxed));
+        assert!(shared.lock().closed);
+        assert!(
+            matches!(
+                stopped.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+            ),
+            "the subscriber is told"
+        );
+    }
+
+    /// BUG-0216: the rows of a tree that has not changed are the same ones.
+    #[test]
+    fn the_tree_is_walked_once_until_it_changes() {
+        let mut t = RedisTool::new(State::default());
+        t.shared.lock().tree = keytree::KeyTree::new(":");
+        t.shared.lock().tree.insert("a:b", None);
+        let first = t.tree_rows();
+        assert!(Arc::ptr_eq(&first, &t.tree_rows()));
+        t.shared.lock().tree.insert("c", None);
+        let second = t.tree_rows();
+        assert_eq!((first.len(), second.len()), (1, 2));
+    }
 
     /// CR-0111: the toolbar's unlock asks first. The click allows
     /// nothing; Allow Writes on the question does; Cancel does not; and

@@ -12,6 +12,7 @@
 //! cannot drift apart between activities.
 
 use egui::{Color32, CornerRadius, Margin, RichText, Stroke};
+use hs_core::presentation::shown;
 
 use crate::theme::Theme;
 
@@ -31,7 +32,14 @@ const RULE: f32 = 2.0;
 /// Facts with an empty value are left out entirely, rules and all: a
 /// terminal with no profile shows no "Profile :" gap, rather than a
 /// label with nothing after it.
-pub fn work_header(ui: &mut egui::Ui, theme: &Theme, header: &hs_core::tool::ToolHeader) {
+///
+/// `end` draws at the band's right end, over facts that reach that far.
+pub fn work_header(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    header: &hs_core::tool::ToolHeader,
+    end: impl FnOnce(&mut egui::Ui),
+) {
     let fill = if theme.dark {
         theme.surface
     } else {
@@ -51,7 +59,8 @@ pub fn work_header(ui: &mut egui::Ui, theme: &Theme, header: &hs_core::tool::Too
             // requirement, 2026-10-27). A `Frame` sizes to its content,
             // so the content has to claim the row.
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
+            let right = ui.max_rect().right();
+            let row = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(PAD);
                 if let Some(uri) = &header.icon_uri {
@@ -74,7 +83,7 @@ pub fn work_header(ui: &mut egui::Ui, theme: &Theme, header: &hs_core::tool::Too
                     ui.add_space(8.0);
                 }
                 ui.label(
-                    RichText::new(&header.name)
+                    RichText::new(shown(&header.name))
                         .size(NAME_SIZE)
                         .strong()
                         .color(theme.text),
@@ -91,8 +100,9 @@ pub fn work_header(ui: &mut egui::Ui, theme: &Theme, header: &hs_core::tool::Too
                     ui.add_space(PAD);
                     // A fact with no label is just its value - a path, or
                     // a method and a request name.
+                    let value = shown(value);
                     let text = if label.is_empty() {
-                        value.clone()
+                        value.to_string()
                     } else {
                         format!("{label} : {value}")
                     };
@@ -116,6 +126,25 @@ pub fn work_header(ui: &mut egui::Ui, theme: &Theme, header: &hs_core::tool::Too
                     rule(ui, theme);
                 }
             });
+            let row = row.response.rect;
+            let at = egui::Rect::from_min_max(row.min, egui::pos2(right, row.bottom()));
+            let mut corner = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(at)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            let under = corner.painter().add(egui::Shape::Noop);
+            end(&mut corner);
+            let took = corner.min_rect();
+            if took.width() > 0.0 {
+                let clear = egui::Rect::from_min_max(
+                    egui::pos2(took.left() - PAD, row.top()),
+                    row.right_bottom().max(took.right_bottom()),
+                );
+                corner
+                    .painter()
+                    .set(under, egui::Shape::rect_filled(clear, 0.0, fill));
+            }
         });
     // The band's own underline, full width.
     let y = ui.cursor().top();

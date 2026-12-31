@@ -160,3 +160,78 @@ names are refused or cleaned for every platform.
 The dual pane, autosave, pinning and Insert were exercised in the running
 app with the PowerShell harness (`docs/screenshots/scratchpad.png`,
 `scratchpad-ai.png`).
+
+## 7. Runbooks (FEAT-0234)
+
+A note can hold steps that run: a fenced block whose info string says
+`run` after its language, and which connection it runs on. Any other
+Markdown reader shows it as a block of code.
+
+````text
+```sql run on="Shop Postgres"
+select count(*) from orders where state = 'stuck'
+```
+````
+
+| Language | Runs | `on` | The block holds |
+|---|---|---|---|
+| `sql` | SQL, on a database | a Database connection | one or more statements |
+| `bash`, `sh`, `shell` | a command line, on a host | an SSH connection | the command |
+| `http` | an API request | none: it follows the active environment | the method and address, headers, an empty line, the body |
+| `restart` | a restart | a Containers connection | a container's name, or `Deployment/web` (`namespace/Deployment/web`) on a cluster |
+
+- `on` is the connection's name. A name that no connection of that kind
+  has, or that two have, is an error on the step, never a guess.
+- A block without `run` stays what it was: code. So does one inside a list
+  or a quote.
+- The preview draws each step as a card: **Run**, the connection's mark
+  and name, the code and, under it, how it last went, when it was started,
+  how long it took and what it answered (rows as a table, output as text).
+  A failed step says why. Editing a step takes its result away.
+- **Steps run one at a time, by hand.** Nothing runs when a note is
+  opened, dropped, pasted or previewed. *Run Next Step* (palette, and a
+  shortcut) runs the first step without a result and scrolls to it. While one runs, the
+  others wait; **Stop** ends it, on the server too (a restart has no Stop:
+  it is one command of the engine's, which ends by itself).
+- **Add Step** in the toolbar writes the block for a connection picked
+  from its menu.
+- `{{name}}` in a step is resolved when it runs, through its connection's
+  environment (the active one for `http`). The steps are found in the note
+  as it is written, before any variable is put in, so a variable's value
+  can never become a step.
+- A result keeps 200 rows and 64 K characters, says when there was more,
+  and lives in memory only: it is not written to the note or anywhere
+  else.
+
+**Guards** (docs/06, the addendum of FEAT-0234). A step that writes asks
+first and shows what will be sent, with its variables in place. On a
+read-only connection or in a protected environment it is refused; there is
+no Allow Writes in a note. The question's answer is checked again against
+the environment as it is then.
+
+The tools run their own kinds through `hs_core::runbook`, a registry on
+`Services` as Search Everywhere and Compare Environments have.
+
+## 8. What a note is about (FEAT-0242)
+
+A note can be linked to a connection, an issue (Tracker) or a saved query
+(Database).
+
+- **From the thing:** the header band of a tab on a connection ends with
+  **Notes**, with the count of notes about it. It lists them, makes a
+  **New Note** headed with the thing's name, and links one that exists
+  (**Link a Note**). On an open issue or a saved query the new link is to
+  that, and the list has the notes on its connection too. `tab.note`
+  (Ctrl+Alt+Shift+F5) makes the new note.
+- **From the note:** **Link To** in the toolbar lists the connections. An
+  **About** row above the text shows the links; a click opens the thing,
+  the cross removes the link.
+- The links are `notes/links.json`, by note id: they survive a note's
+  move to another folder and are not part of its text. They hold names
+  and addresses, never a credential.
+- A saved query opens with the connection its file names. A file without
+  one (written by hand) opens asking for a connection, as it does from
+  the palette.
+- Deleting the note removes its links. Deleting a connection or a query
+  drops the link and leaves the note. An issue deleted on its server
+  cannot be told from here: its link opens the tracker, which says so.

@@ -205,6 +205,10 @@ pub struct UsersView {
     effective: bool,
     effective_realm: Load<Vec<crate::provider::Role>>,
     effective_clients: super::common::JobSlot<Vec<crate::provider::ClientRoles>>,
+    /// What the user's roles come from, read at the first Why?, and the
+    /// role it is open for with the ways to it (FEAT-0246).
+    grants: super::common::JobSlot<crate::why::Grants>,
+    why: Option<Why>,
     sessions: Load<Vec<Session>>,
     session_table: TableState,
     /// A Save waiting for the fresh read its review compares with.
@@ -305,6 +309,8 @@ Federated: {}
         self.roles = Load::Idle;
         self.effective_realm = Load::Idle;
         self.effective_clients.reset();
+        self.grants.reset();
+        self.why = None;
         self.sessions = Load::Idle;
     }
 
@@ -612,7 +618,7 @@ Federated: {}
                     theme,
                     columns: &cols,
                     rows: &rows,
-                    row_height: hs_ui::table::ROW_HEIGHT,
+                    row_height: hs_ui::table::row_height(),
                     show_filter: false,
                     copy_row_label: &cx.t("table-copy-row"),
                     built_in_menu: true,
@@ -1430,6 +1436,7 @@ Federated: {}
             Some(Ok(c)) => c.clone(),
             _ => Vec::new(),
         };
+        let mut asked = None;
         let effective = Effective {
             realm: &realm_eff,
             clients: &client_eff,
@@ -1442,8 +1449,83 @@ Federated: {}
             &mappings,
             self.effective.then_some(&effective),
             &may,
+            Some(&mut asked),
         ) {
             cx.out.writes.push(req);
+        }
+        if let Some(role) = asked {
+            self.why = Some(Why { role, ways: None });
+        }
+        self.why_dialog(ui, cx, user);
+    }
+
+    /// The ways the user comes to a role, over the tab.
+    fn why_dialog(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>, user: &User) {
+        let theme = cx.theme;
+        let Some(why) = &mut self.why else {
+            return;
+        };
+        let (provider, realm, id) = (
+            cx.session.provider(),
+            cx.realm.to_string(),
+            user.row.id.clone(),
+        );
+        let title = cx.ta("idm-why-job", &[("name", &user.row.username)]);
+        self.grants.start(cx.s, title, move |h| async move {
+            crate::why::read(&*provider, &realm, &id, &|| h.is_cancelled()).await
+        });
+        let reading = self.grants.poll();
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::new("idm-why")).show(ui.ctx(), |ui| {
+            ui.set_width(620.0);
+            ui.heading(cx.ta(
+                "idm-why-title",
+                &[("name", &user.row.username), ("role", &why.role.name)],
+            ));
+            ui.add_space(form::ROW_GAP);
+            match &self.grants.result {
+                Some(Ok(g)) => {
+                    let (ways, more) = why
+                        .ways
+                        .get_or_insert_with(|| crate::why::paths(g, &why.role.id));
+                    egui::ScrollArea::vertical()
+                        .max_height(360.0)
+                        .show(ui, |ui| why_ways(ui, cx, g, ways));
+                    if ways.is_empty() {
+                        form::note(ui, theme, ph::INFO, &cx.t("idm-why-none"));
+                    }
+                    if *more {
+                        ui.add_space(form::ROW_GAP);
+                        form::hint(ui, theme, &cx.t("idm-why-more"));
+                    }
+                    if g.cut || g.refused > 0 {
+                        ui.add_space(form::ROW_GAP);
+                        form::note(ui, theme, ph::WARNING, &cx.t("idm-why-missing"));
+                    }
+                }
+                Some(Err(e)) => {
+                    form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(e));
+                }
+                None => {
+                    form::centred_row(ui, |ui| {
+                        ui.spinner();
+                        ui.label(cx.t("idm-why-reading"));
+                    });
+                }
+            }
+            ui.add_space(form::ROW_GAP);
+            hs_ui::dialog::button_row(ui, |ui| {
+                let label = if reading { "cancel" } else { "close" };
+                close = form::button(ui, theme, ph::X, &cx.t(label)).clicked();
+            });
+        });
+        if close || modal.should_close() {
+            self.why = None;
+            // A reading nobody waits for stops, and so an answer that
+            // failed is asked again.
+            if reading || matches!(self.grants.result, Some(Err(_))) {
+                self.grants.reset();
+            }
         }
     }
 
@@ -1542,14 +1624,15 @@ pub fn table(
     };
     // The table lays each row out with the item spacing under it; without
     // it a list of eight rows cuts its last one in half.
-    let row = hs_ui::table::ROW_HEIGHT + ui.spacing().item_spacing.y;
-    let h = (hs_ui::table::HEADER_HEIGHT + rows.len().max(1) as f32 * row + 8.0 + bar).min(height);
+    let row = hs_ui::table::row_height() + ui.spacing().item_spacing.y;
+    let h =
+        (hs_ui::table::header_height() + rows.len().max(1) as f32 * row + 8.0 + bar).min(height);
     ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
         DataTable {
             theme: cx.theme,
             columns: cols,
             rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &cx.t("table-copy-row"),
             built_in_menu: true,
@@ -1559,6 +1642,62 @@ pub fn table(
         .show(ui, state)
     })
     .inner
+}
+
+/// The role a Why? is open for, and the ways to it once they are read.
+struct Why {
+    role: crate::provider::Role,
+    ways: Option<(Vec<crate::why::Path>, bool)>,
+}
+
+/// Each way as its start, and under it the roles it goes through.
+fn why_ways(ui: &mut egui::Ui, cx: &Cx<'_>, g: &crate::why::Grants, ways: &[crate::why::Path]) {
+    use super::common::section_mark;
+    use crate::why::Source;
+    let theme = cx.theme;
+    for (i, way) in ways.iter().enumerate() {
+        if i > 0 {
+            ui.add_space(form::ROW_GAP / 2.0);
+            ui.separator();
+            ui.add_space(form::ROW_GAP / 2.0);
+        }
+        let (section, text) = match &way.source {
+            Source::User => (Section::Users, cx.t("idm-why-user")),
+            Source::Group { path, member: true } => {
+                (Section::Groups, cx.ta("idm-why-group", &[("path", path)]))
+            }
+            Source::Group { path, .. } => (
+                Section::Groups,
+                cx.ta("idm-why-group-above", &[("path", path)]),
+            ),
+        };
+        ui.horizontal_wrapped(|ui| {
+            let (glyph, colour) = section_mark(section);
+            ui.label(egui::RichText::new(glyph).color(colour));
+            ui.label(text);
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(form::SUB_INDENT);
+            for (n, id) in way.roles.iter().enumerate() {
+                if n > 0 {
+                    ui.label(egui::RichText::new(ph::CARET_RIGHT).color(theme.text_muted));
+                }
+                let client = g.roles.get(id).is_some_and(|r| r.client_role);
+                let (glyph, colour) = section_mark(if client {
+                    Section::ClientRoles
+                } else {
+                    Section::RealmRoles
+                });
+                ui.label(egui::RichText::new(glyph).color(colour));
+                let name = egui::RichText::new(g.name(id));
+                ui.label(if n + 1 == way.roles.len() {
+                    name.strong()
+                } else {
+                    name
+                });
+            }
+        });
+    }
 }
 
 #[cfg(test)]

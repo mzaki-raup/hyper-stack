@@ -11,7 +11,168 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Security: Git and Editor - the trust question covers a repository's hooks and every command its config names (ssh, credential helpers, signing, merge and diff drivers); until it is trusted only reading works (BUG-0232).
 - Bench: the API Client's **Shop Checks** collection and the sample server its requests ask, 120 articles for Qdrant, and 1,200 invoices for MongoDB (CR-0127)
+
+## 0.202.1 — 2026-12-31
+
+### Fixed
+
+- Every query tab keeps its unsaved text over a restart (e33dbee4)
+
+### Security
+
+- A repository's own filter commands wait for trust (17029921)
+
+## 0.202.0 — 2026-12-31
+
+### Added
+
+- Import database connections from DBeaver (8a3d5b23)
+
+### Fixed
+
+- A deleted request takes its secrets out of the vault (728a2cea)
+
+## 0.201.0 — 2026-12-31
+
+### Added
+
+- A first-run guide, SSH config import, and undo a delete (77525ca6)
+- Row density, Comfortable or Compact (02a3590d)
+
+## 0.200.0 — 2026-12-31
+
+### Added
+
+- A diagram from Compose or a namespace (73493e37)
+- Chains (a55659be)
+- A page's requests, opened in the API client (267148ed)
+- Start work on an issue (553e3bb7)
+- Bisect (e0c9440f)
+- Local History, and a test run from the gutter (330a6c7f)
+
+### Security
+
+- No shell reads an engine's arguments in WSL (1a943ec1)
+
+## 0.199.1 — 2026-12-30
+
+### Fixed
+
+- Keep the user's own zsh prompt hooks under ksh_arrays (735f5d98)
+
+## 0.199.0 — 2026-12-30
+
+### Added
+
+- Compare a failed run with the last good one (da7a050e)
+- Say why a pod or container restarted (bd5c9f0b)
+- Group lines into patterns and show what is new (3ae2398b)
+- Run one command on many hosts (c3942038)
+- Know where each command starts and how it ended (b097d938)
+
+## 0.198.1 — 2026-12-30
+
+### Fixed
+
+- Send dead letters back from a quorum queue (5465adac)
+- Stop Peek from using up a quorum queue's messages (48be7222)
+
+## 0.198.0 — 2026-12-30
+
+### Added
+
+- List the tables a project reads and writes (857c9906)
+- Show every way a user comes to a role (3f37d93f)
+- Send dead letters back to where they came from (113665ea)
+- Show which folders use the space as a map (599bc6a8)
+- Pin a result and compare the next run with it (0a583888)
+
+### Fixed
+
+- Match a data compare's rows by key order, and keep NULL (be1ac6c0)
+
+## 0.197.0 — 2026-12-30
+
+### Added
+
+- Draw a mail at the width of a phone or a desktop (0231108d)
+
+## 0.196.0 — 2026-12-29
+
+### Added
+
+- Link a note to a connection, an issue or a query (64af4434)
+- Compare two caught mails (3c02e6d1)
+- Chart a result as bars or lines (6c632096)
+- Copy a request as Java, JavaScript, Python or Go (4987479a)
+- Compare a response with the last one or an example (da2ab43f)
+- Watch a key and mark what changes (5a983480)
+- Compare two documents field by field (9095a318)
+
+## 0.195.0 — 2026-12-29
+
+### Added
+
+- Incident timeline (1bc8e0c0)
+- Drag to scroll, and turn values with the wheel (a49aa952)
+- Run the steps of a note (3b019222)
+
+### Fixed
+
+- Pick the record a jump names behind a filter (ffad269e)
+
+## 0.194.0 — 2026-12-29
+
+### Added
+
+- Compare two environments side by side (5cce7e94)
+
+## 0.193.2 — 2026-12-29
+
+### Changed
+
+- Keep renames, long lines and debug output off the frame (bd663809)
+- Work a run's results out once (cd03f0e0)
+- Draw only the visible rows of the Git diff and trees (a63a580f)
+- Take the focus back only while in front (cf925237)
+- End a closed tab's work and draw only visible keys (a3df5900)
+- Write to a language server from its own thread (c4e51abd)
+- Open large files at once and keep a full window moving (a2e9f538)
+
+## 0.193.1 — 2026-12-29
+
+### Fixed
+
+- Keep typed passwords and tokens in the vault (fab0cda5)
+- Keep a secret on its own server and close the small gaps (0bd17ed4)
+- Refuse a change behind a read in SQL Lab (db3c8f36)
+- Run no text conversion a repository names (efffa9b5)
+- Ask the guard again where a write starts (e7028d8c)
+- Trust no name or size from a server, honour Read-Only (ec840849)
+- Keep programs off the clipboard and pastes whole (3743d131)
+- Scope tokens to their server and take paths literally (44621da8)
+- Count every statement and session switch as a write (b767947d)
+
+## 0.193.0 — 2026-12-29
+
+### Added
+
+- Show which connections of the environment answer (c62bb8c4)
+- Say so when long work ends while you are elsewhere (89877dd0)
+
+## 0.192.0 — 2026-12-28
+
+### Added
+
+- Presentation mode masks hosts, users and addresses (3f73c597)
+- An audit log of writes and destructive commands (52fadffc)
+
+### Fixed
+
+- Let the vault tell the log redactor its secrets (a78a3614)
+- Give a host's version its own time limit (15d0e33b)
 
 ## 0.191.0 — 2026-12-28
 

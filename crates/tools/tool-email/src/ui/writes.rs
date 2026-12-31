@@ -17,7 +17,7 @@ use hs_ui::theme::Theme;
 use parking_lot::Mutex;
 
 use super::EmailTool;
-use crate::guard::Verb;
+use crate::guard::{Verb, Why};
 use crate::runner::{Cmd, Status};
 
 /// A confirmation on screen.
@@ -43,7 +43,12 @@ pub fn request(tool: &mut EmailTool, verb: Verb, cx: &mut ToolContext) {
     };
     let ids = tool.list.picked();
     if let Some(why) = tool.guard.why_not(verb, caps, ids.len()) {
-        cx.toast(ToastLevel::Warning, why.sentence(&s.i18n));
+        let text = why.sentence(&s.i18n);
+        if matches!(why, Why::ReadOnlyProfile | Why::Protected(_)) {
+            let (target, detail) = noted(verb, tool.list.mailbox.trim(), ids.len());
+            audit(tool, s).refused(words(verb), &target, &detail, &text);
+        }
+        cx.toast(ToastLevel::Warning, text);
         return;
     }
     match verb {
@@ -56,6 +61,31 @@ pub fn request(tool: &mut EmailTool, verb: Verb, cx: &mut ToolContext) {
         Verb::MarkRead => start(tool, s, verb, ids, true),
         Verb::MarkUnread => start(tool, s, verb, ids, false),
     }
+}
+
+/// What this tab's writes are recorded with (docs/06, the audit log).
+fn audit(tool: &EmailTool, s: &Services) -> hs_core::audit::Scope {
+    s.audit_scope("email", tool.state.conn_id.as_deref().unwrap_or_default())
+}
+
+fn words(verb: Verb) -> &'static str {
+    match verb {
+        Verb::Delete => "delete",
+        Verb::DeleteAll => "delete all",
+        Verb::MarkRead => "mark read",
+        Verb::MarkUnread => "mark unread",
+    }
+}
+
+/// The target and detail of a record: the mailbox and the count. A
+/// message is not named: its subject is content.
+fn noted(verb: Verb, mailbox: &str, count: usize) -> (String, String) {
+    let detail = if verb == Verb::DeleteAll {
+        String::new()
+    } else {
+        format!("{count} messages")
+    };
+    (mailbox.to_string(), detail)
 }
 
 /// Run a write as a Job with cancel. The guard is asked once more here, so
@@ -90,6 +120,7 @@ fn start(tool: &mut EmailTool, s: &Services, verb: Verb, ids: Vec<String>, read:
         Verb::MarkRead | Verb::MarkUnread => s.t("email-job-mark"),
     };
     tracing::info!("email: {verb:?} on {count} message(s)");
+    let audit = audit(tool, s);
     s.jobs.spawn(title, "email", move |h| async move {
         let token = h.cancel_token();
         let work = async {
@@ -103,6 +134,8 @@ fn start(tool: &mut EmailTool, s: &Services, verb: Verb, ids: Vec<String>, read:
             r = work => r.map_err(|e| e.sentence(&i18n, &product, &server)),
             () = token.cancelled() => Err(i18n.t("email-job-cancelled")),
         };
+        let (target, detail) = noted(verb, &mailbox, count);
+        audit.done(words(verb), &target, &detail, &r);
         done.lock().push((verb, count, r.clone()));
         waker.request_repaint();
         r

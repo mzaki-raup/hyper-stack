@@ -103,17 +103,18 @@ pub fn split_url(url: &str) -> (String, String, String, Vec<(String, String)>) {
     )
 }
 
-fn urldecode(s: &str) -> String {
+pub(crate) fn urldecode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() + 1 && i + 2 <= bytes.len() - 1 + 1 => {
-                match u8::from_str_radix(&s[i + 1..(i + 3).min(s.len())], 16) {
-                    Ok(b) if i + 2 < bytes.len() => {
-                        out.push(b);
+            b'%' => {
+                let hex = |b: Option<&u8>| b.and_then(|b| (*b as char).to_digit(16));
+                match (hex(bytes.get(i + 1)), hex(bytes.get(i + 2))) {
+                    (Some(a), Some(b)) => {
+                        out.push((a * 16 + b) as u8);
                         i += 2;
                     }
                     _ => out.push(b'%'),
@@ -541,11 +542,14 @@ pub(crate) async fn go(mut req: reqwest::RequestBuilder) -> reqwest::Result<reqw
 /// certificate and got none refuses the handshake with an alert that
 /// says only that; this adds where one is set.
 pub(crate) fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> String {
+    // The address holds what the variables stood for, a key in the query
+    // included (BUG-0207).
+    let said = hs_core::service_http::error_text(e);
     let chain = causes(e);
     if chain.contains("CertificateRequired") || chain.contains("certificate required") {
-        i18n.t_args("api-cert-wanted", &[("detail", e.to_string().as_str())])
+        i18n.t_args("api-cert-wanted", &[("detail", said.as_str())])
     } else {
-        e.to_string()
+        said
     }
 }
 
@@ -775,6 +779,18 @@ pub fn parse_curl(text: &str) -> Option<CurlParts> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0212: a percent sign before a character of several bytes, or at
+    /// the end, is itself.
+    #[test]
+    fn a_cut_percent_sign_is_kept() {
+        assert_eq!(urldecode("a%20b+c%41"), "a b cA");
+        for odd in ["%", "%4", "%€", "100%é", "%zz", "%+1"] {
+            urldecode(odd);
+        }
+        assert_eq!(urldecode("%€"), "%€");
+        assert_eq!(urldecode("%4"), "%4");
+    }
 
     #[test]
     fn curl_round_trip() {

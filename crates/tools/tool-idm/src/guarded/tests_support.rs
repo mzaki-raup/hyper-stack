@@ -17,6 +17,32 @@ pub(crate) struct Fake {
     /// The last password a reset carried, to prove it reached the
     /// provider (and only the provider).
     pub password: Mutex<String>,
+    pub known: Known,
+}
+
+/// A realm's groups and roles, for the reading of a user's roles.
+#[derive(Default)]
+pub(crate) struct Known {
+    pub member_of: Vec<Group>,
+    pub groups: Vec<Group>,
+    /// By the subject's id.
+    pub mappings: std::collections::HashMap<String, RoleMappings>,
+    /// By the composite's id.
+    pub parts: std::collections::HashMap<String, Vec<Role>>,
+    /// The ids this account may not read.
+    pub refuses: Vec<&'static str>,
+}
+
+impl Known {
+    fn may(&self, id: &str) -> Result<()> {
+        if self.refuses.contains(&id) {
+            return Err(IdmError::Forbidden {
+                realm: "shop".into(),
+                needs: None,
+            });
+        }
+        Ok(())
+    }
 }
 
 impl Fake {
@@ -87,7 +113,11 @@ impl IdmProvider for Fake {
         self.hit("user_credentials")
     }
     async fn user_groups(&self, _: &str, _: &str, _: Page) -> Result<Paged<Group>> {
-        self.hit("user_groups")
+        self.hit::<()>("user_groups")?;
+        Ok(Paged {
+            rows: self.known.member_of.clone(),
+            ..Default::default()
+        })
     }
     async fn user_sessions(&self, _: &str, _: &str) -> Result<Vec<Session>> {
         self.hit("user_sessions")
@@ -132,8 +162,11 @@ impl IdmProvider for Fake {
     async fn group_count(&self, _: &str, _: &str) -> Result<Option<u64>> {
         self.hit("group_count")
     }
-    async fn group(&self, _: &str, _: &str) -> Result<Group> {
-        self.hit("group")
+    async fn group(&self, _: &str, id: &str) -> Result<Group> {
+        self.known.may(id)?;
+        let empty = self.hit("group")?;
+        let mut all = self.known.groups.iter();
+        Ok(all.find(|g| g.id == id).cloned().unwrap_or(empty))
     }
     async fn group_children(&self, _: &str, _: &str, _: Page) -> Result<Paged<Group>> {
         self.hit("group_children")
@@ -150,8 +183,11 @@ impl IdmProvider for Fake {
     async fn delete_group(&self, _: &str, _: &ObjRef) -> Result<()> {
         self.hit("delete_group")
     }
-    async fn role_mappings(&self, _: &str, _: &Subject) -> Result<RoleMappings> {
-        self.hit("role_mappings")
+    async fn role_mappings(&self, _: &str, who: &Subject) -> Result<RoleMappings> {
+        let (Subject::User(id) | Subject::Group(id)) = who;
+        self.known.may(id)?;
+        let empty = self.hit("role_mappings")?;
+        Ok(self.known.mappings.get(id).cloned().unwrap_or(empty))
     }
     async fn realm_role_mappings(&self, _: &str, _: &Subject, _: bool) -> Result<Vec<Role>> {
         self.hit("realm_role_mappings")
@@ -195,8 +231,10 @@ impl IdmProvider for Fake {
     async fn role(&self, _: &str, _: &str) -> Result<Role> {
         self.hit("role")
     }
-    async fn role_composites(&self, _: &str, _: &str) -> Result<Vec<Role>> {
-        self.hit("role_composites")
+    async fn role_composites(&self, _: &str, id: &str) -> Result<Vec<Role>> {
+        self.known.may(id)?;
+        let empty = self.hit("role_composites")?;
+        Ok(self.known.parts.get(id).cloned().unwrap_or(empty))
     }
     async fn role_users(&self, _: &str, _: &RoleScope, _: &str, _: Page) -> Result<Paged<UserRow>> {
         self.hit("role_users")

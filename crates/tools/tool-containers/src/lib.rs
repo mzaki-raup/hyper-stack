@@ -12,8 +12,13 @@
 
 pub mod action;
 pub mod cluster;
+pub mod compare;
 pub mod configs;
 pub mod docker;
+pub mod draw;
+pub mod runbook;
+pub mod timeline;
+pub mod why;
 
 use std::borrow::Cow;
 
@@ -167,6 +172,8 @@ pub struct ContainersTool {
     /// Where a Compose verb leaves what it said and the re-read that
     /// followed it.
     compose_pending: Option<ComposePending>,
+    /// The diagram being made, and the name of what it is of (FEAT-0259).
+    drawing: Option<(String, draw::Pending)>,
     /// What the cluster driver last said, for a `k8s` host.
     cluster: Option<Result<cluster::Inventory, String>>,
     /// Where the cluster worker leaves its answer.
@@ -223,6 +230,8 @@ pub struct ContainersTool {
     /// inbox. Cleared by every read, so a pane posts once per read
     /// rather than once per frame (§10.9).
     posted: bool,
+    /// Why Did It Restart (FEAT-0251), in place of the lists while open.
+    why: Option<why::Page>,
     /// The review-only assistant (ADR-019, §10.8). It is told what is on
     /// screen - the host, the list, the selected object and its YAML -
     /// and nothing it writes reaches the cluster without the same
@@ -452,10 +461,12 @@ impl ContainersTool {
             scan: None,
             scan_pending: None,
             compose_pending: None,
+            drawing: None,
             cluster: None,
             cluster_pending: None,
             cluster_selected: None,
             cluster_selected_at: 0.0,
+            why: None,
             yaml: None,
             yaml_pending: None,
             yaml_edit: None,
@@ -693,8 +704,13 @@ impl ContainersTool {
         target: cluster::Target,
         verb: cluster::Verb,
     ) {
+        let place = format!("{}/{}/{}", target.namespace, target.kind, target.name);
+        if self.refused(s, profile, verb.words().0, &place) {
+            return;
+        }
         let fields = ContainerFields::from_table(&profile.fields);
         let namespace = self.state.namespace.clone();
+        let audit = s.audit_scope("containers", &profile.id);
         self.loading = true;
         let waker = s.runtime.waker();
         let slot: ClusterActPending = std::sync::Arc::new(parking_lot::Mutex::new(None));
@@ -703,8 +719,10 @@ impl ContainersTool {
         s.runtime.spawn(async move {
             // The verb and the re-read in one task, so what comes back
             // is the cluster *after* the verb rather than before it.
-            let did = cluster::act(&fields, &target, verb)
-                .await
+            let (word, detail) = verb.words();
+            let did = cluster::act(&fields, &target, verb).await;
+            let did = audit
+                .through(word, &place, &detail, did)
                 .map(|what| (what, false));
             let inv = cluster::read(&fields, &namespace).await;
             *out.lock() = Some((did, inv));
@@ -736,6 +754,7 @@ impl ContainersTool {
             return;
         }
         self.loading = true;
+        let audit = s.audit_scope("containers", &profile.id);
         let slot: ClusterActPending = std::sync::Arc::new(parking_lot::Mutex::new(None));
         let out = slot.clone();
         self.cluster_act_pending = Some(slot);
@@ -743,13 +762,16 @@ impl ContainersTool {
             let did = cluster::apply(&fields, &yaml, &namespace, false)
                 .await
                 .map(|applied| {
-                    let what = applied
+                    applied
                         .iter()
                         .map(|a| a.what.clone())
                         .collect::<Vec<_>>()
-                        .join(", ");
-                    (what, true)
+                        .join(", ")
                 });
+            let what = did.as_deref().unwrap_or_default().to_string();
+            let did = audit
+                .through("apply", &namespace, &what, did)
+                .map(|what| (what, true));
             let inv = cluster::read(&fields, &namespace).await;
             *out.lock() = Some((did, inv));
             waker.request_repaint();
@@ -1131,6 +1153,7 @@ impl ContainersTool {
         let s = cx.services.clone();
         let theme = Theme::from_settings(&s.settings.read().appearance);
         self.drain(&s);
+        self.drain_drawing(cx);
         let Some(profile) = self.host(&s) else {
             form::hint(ui, &theme, &s.t("container-host-gone"));
             return;
@@ -1191,6 +1214,12 @@ impl ContainersTool {
             }
         });
         ui.separator();
+        if let Some(page) = &mut self.why {
+            if !page.ui(ui, &theme, &s, &profile) {
+                self.why = None;
+            }
+            return;
+        }
         if is_cluster {
             self.cluster_pane(ui, &theme, &s, cx.actions, &profile);
             return;
@@ -1345,6 +1374,8 @@ impl ContainersTool {
                         .color(theme.text_muted),
                 );
             }
+            let one = !self.state.namespace.is_empty();
+            self.draw_button(ui, s, one);
             if before != self.state.namespace {
                 // Narrowing changes every list, so it is a re-read
                 // rather than a filter over what is already here.
@@ -1431,7 +1462,7 @@ impl ContainersTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -1565,6 +1596,17 @@ impl ContainersTool {
                 ui.ctx().copy_text(yaml.clone());
             }
             if res == cluster::Resource::Pods {
+                let why = ui.add_enabled(
+                    !fresh,
+                    egui::Button::new(format!(
+                        "{} {}",
+                        ph::ARROW_COUNTER_CLOCKWISE,
+                        s.t("why-button")
+                    )),
+                );
+                if why.tip(s.t("why-tip")).clicked() {
+                    self.ask_why(s, ui.input(|i| i.time));
+                }
                 // One button per container when there are several: a
                 // sidecar's log is a different log, and picking the
                 // first silently would hide that there is a choice.
@@ -1659,6 +1701,136 @@ impl ContainersTool {
         self.custom_block(ui, theme, s, inv, i);
         self.forward_block(ui, theme, s, cx_actions);
         self.yaml_block(ui, theme, s, profile, &target, fresh);
+    }
+
+    /// Open Why Did It Restart on the selected pod or container. `false`
+    /// when none is.
+    fn ask_why(&mut self, s: &Services, at: f64) -> bool {
+        let Some(profile) = self.host(s) else {
+            return false;
+        };
+        let of = if hs_core::connections::is_cluster_kind(&profile.kind) {
+            match (&self.cluster_selected, &self.cluster) {
+                (Some((cluster::Resource::Pods, i)), Some(Ok(inv))) => {
+                    inv.pods.get(*i).map(|p| why::Of::Pod {
+                        namespace: p.namespace.clone(),
+                        name: p.name.clone(),
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            match (&self.selected, &self.inventory) {
+                (Some((docker::Resource::Containers, id)), Some(Ok(inv))) => {
+                    let c = inv.containers.iter().find(|c| c.id == *id);
+                    c.map(|c| why::Of::Container {
+                        id: c.id.clone(),
+                        name: c.name.clone(),
+                    })
+                }
+                _ => None,
+            }
+        };
+        self.why = of.map(|of| why::Page::open(s, &profile, of, at));
+        self.why.is_some()
+    }
+
+    /// Make a diagram of the namespace shown, or of the selected Compose
+    /// project, off the UI thread. False when neither is chosen.
+    fn start_drawing(&mut self, s: &Services) -> bool {
+        let Some(profile) = self.host(s) else {
+            return false;
+        };
+        let fields = ContainerFields::from_table(&profile.fields);
+        let slot = draw::Pending::default();
+        let (out, waker) = (slot.clone(), s.runtime.waker());
+        let name;
+        if hs_core::connections::is_cluster_kind(&profile.kind) {
+            name = self.state.namespace.clone();
+            if name.is_empty() {
+                return false;
+            }
+            let ns = name.clone();
+            s.runtime.spawn(async move {
+                let made = draw::namespace(&fields, &ns).await;
+                *out.lock() = Some(made);
+                waker.request_repaint();
+            });
+        } else {
+            let (Some((docker::Resource::Projects, of)), Some(Ok(inv))) =
+                (&self.selected, &self.inventory)
+            else {
+                return false;
+            };
+            let Some(p) = inv.projects.iter().find(|p| p.name == *of && p.has_files()) else {
+                return false;
+            };
+            name = p.name.clone();
+            let engine = hs_container::Engine::new(&profile.kind, fields);
+            let (of, files) = (name.clone(), p.config_files.clone());
+            s.runtime.spawn_blocking(move || {
+                let made = draw::project(&engine, &of, &files);
+                *out.lock() = Some(made);
+                waker.request_repaint();
+            });
+        }
+        self.drawing = Some((name, slot));
+        true
+    }
+
+    /// Open a finished diagram in Graphics, and say what is not in it.
+    fn drain_drawing(&mut self, cx: &mut ToolContext) {
+        use hs_core::tool::ToastLevel;
+        let made = (self.drawing.as_ref()).and_then(|(_, slot)| slot.lock().take());
+        let Some(made) = made else { return };
+        let name = self.drawing.take().map(|(n, _)| n).unwrap_or_default();
+        let s = cx.services;
+        match made {
+            Err(e) => cx.toast(ToastLevel::Error, e),
+            Ok((drawn, refused)) => {
+                if !refused.is_empty() {
+                    let kinds = refused.join(", ");
+                    let said = s
+                        .i18n
+                        .t_args("container-draw-refused", &[("kinds", &kinds)]);
+                    cx.toast(ToastLevel::Warning, said);
+                }
+                if drawn.doc.nodes.is_empty() {
+                    let said = s.i18n.t_args("container-draw-empty", &[("name", &name)]);
+                    cx.toast(ToastLevel::Info, said);
+                    return;
+                }
+                if drawn.left_out > 0 {
+                    let n = drawn.left_out.to_string();
+                    let said = s.i18n.t_args("container-draw-left-out", &[("n", &n)]);
+                    cx.toast(ToastLevel::Warning, said);
+                }
+                let body = serde_json::json!({ "open_diagram": drawn.doc }).to_string();
+                cx.open(
+                    "graphics",
+                    Some(OpenRequest::Text {
+                        mime: hs_core::tool::GRAPHICS_MIME.into(),
+                        body,
+                    }),
+                );
+            }
+        }
+    }
+
+    /// Draw Diagram, with a spinner in its place while one is made.
+    fn draw_button(&mut self, ui: &mut egui::Ui, s: &Services, on: bool) {
+        if self.drawing.is_some() {
+            ui.spinner();
+            return;
+        }
+        let label = format!("{} {}", ph::TREE_STRUCTURE, s.t("container-draw"));
+        let r = ui
+            .add_enabled(on, egui::Button::new(label))
+            .tip_disabled(s.t("container-draw-pick"))
+            .tip(s.t("container-draw-tip"));
+        if r.clicked() {
+            self.start_drawing(s);
+        }
     }
 
     /// The Port Forward field and button, for a pod.
@@ -2296,8 +2468,36 @@ impl ContainersTool {
         }
     }
 
+    /// Refuse a write to `target` while the host is read-only, with the
+    /// reason in the Output block; `true` when it was refused. Asked where
+    /// the write starts: the environment can become protected while a
+    /// question is on screen (BUG-0206).
+    fn refused(
+        &mut self,
+        s: &Services,
+        profile: &ConnectionProfile,
+        verb: &str,
+        target: &str,
+    ) -> bool {
+        let Some(refusal) = docker::guard(s, profile) else {
+            return false;
+        };
+        let why = docker::refusal_text(s, &refusal);
+        s.audit_scope("containers", &profile.id)
+            .refused(verb, target, "", &why);
+        self.last_output = Some(why);
+        true
+    }
+
     /// Carry out a confirmed action through the ordinary paths.
     fn run_action(&mut self, s: &Services, profile: &ConnectionProfile, what: action::Action) {
+        // Asked again: the host may have been protected since the answer
+        // offered it. An image change is only previewed here.
+        if let Some((verb, target)) = what.written()
+            && self.refused(s, profile, verb, &target)
+        {
+            return;
+        }
         // The namespace the block named, or the one the tab is on: an
         // answer about the open list need not repeat it.
         let namespace = if what.namespace().is_empty() {
@@ -2519,7 +2719,7 @@ impl ContainersTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -2629,6 +2829,18 @@ impl ContainersTool {
                 && !fresh
             {
                 self.open_logs(s, cx_actions, profile, &c);
+            }
+            if ui
+                .button(format!(
+                    "{} {}",
+                    ph::ARROW_COUNTER_CLOCKWISE,
+                    s.t("why-button")
+                ))
+                .tip(s.t("why-tip"))
+                .clicked()
+                && !fresh
+            {
+                self.ask_why(s, ui.input(|i| i.time));
             }
             if ui
                 .button(format!("{} {}", ph::TERMINAL_WINDOW, s.t("container-exec")))
@@ -2838,9 +3050,14 @@ impl ContainersTool {
     /// Carry out a verb off the UI thread, then re-read the host.
     fn act(&mut self, s: &Services, verb: hs_container::Verb, id: &str) {
         let Some(profile) = self.host(s) else { return };
+        // As the buttons are: Start is offered on a guarded host.
+        if verb.destructive() && self.refused(s, &profile, verb.as_str(), id) {
+            return;
+        }
         let fields = ContainerFields::from_table(&profile.fields);
         let engine = hs_container::Engine::new(&profile.kind, fields);
         let id = id.to_string();
+        let audit = s.audit_scope("containers", &profile.id);
         let waker = s.runtime.waker();
         let slot: Pending = std::sync::Arc::new(parking_lot::Mutex::new(None));
         let out = slot.clone();
@@ -2849,7 +3066,9 @@ impl ContainersTool {
         s.runtime.spawn_blocking(move || {
             // The verb and the re-read on one thread, so what comes back
             // is the list *after* the verb rather than before it.
-            let result = match hs_container::run::act(&engine, verb, &id) {
+            let did = hs_container::run::act(&engine, verb, &id);
+            audit.done(verb.as_str(), &id, "", &did);
+            let result = match did {
                 Ok(()) => read_inventory(&engine),
                 Err(e) => Err(e.to_string()),
             };
@@ -2997,6 +3216,9 @@ impl ContainersTool {
                 }
             }
             ui.separator();
+            if p.has_files() && !fresh {
+                self.draw_button(ui, s, true);
+            }
             // The services of a project are containers, and their logs
             // belong in the Logs tool like any other.
             if ui
@@ -3091,10 +3313,16 @@ impl ContainersTool {
     /// Run a Compose verb off the UI thread, then re-read the host.
     fn run_compose(&mut self, s: &Services, verb: hs_container::ComposeVerb, p: &Project) {
         let Some(profile) = self.host(s) else { return };
+        if verb.destructive()
+            && self.refused(s, &profile, &format!("compose {}", verb.as_str()), &p.name)
+        {
+            return;
+        }
         let fields = ContainerFields::from_table(&profile.fields);
         let engine = hs_container::Engine::new(&profile.kind, fields);
         let name = p.name.clone();
         let files = p.config_files.clone();
+        let audit = s.audit_scope("containers", &profile.id);
         let waker = s.runtime.waker();
         let slot: ComposePending = std::sync::Arc::new(parking_lot::Mutex::new(None));
         let out = slot.clone();
@@ -3104,6 +3332,10 @@ impl ContainersTool {
             // The verb and the re-read on one thread, so what comes
             // back is the state *after* it rather than before.
             let said = hs_container::run::compose(&engine, &name, &files, verb);
+            // `config` only renders the files.
+            if verb != hs_container::ComposeVerb::Config {
+                audit.done(&format!("compose {}", verb.as_str()), &name, "", &said);
+            }
             let inv = read_inventory(&engine);
             *out.lock() = Some((said.map_err(|e| e.to_string()), inv));
             waker.request_repaint();
@@ -3568,6 +3800,16 @@ impl Tool for ContainersTool {
                 title: "Containers: Refresh".into(),
                 shortcut_action: None,
             },
+            CommandDescriptor {
+                id: "containers.why".into(),
+                title: "Containers: Why Did It Restart".into(),
+                shortcut_action: Some("containers.why".into()),
+            },
+            CommandDescriptor {
+                id: "containers.draw".into(),
+                title: "Containers: Draw Diagram".into(),
+                shortcut_action: Some("containers.draw".into()),
+            },
         ]
     }
 
@@ -3577,6 +3819,24 @@ impl Tool for ContainersTool {
                 cx.actions.push(Action::RunCommand {
                     id: "settings:containers:new".into(),
                 });
+                true
+            }
+            "containers.why" => {
+                if !self.ask_why(cx.services, 0.0) {
+                    cx.toast(
+                        hs_core::tool::ToastLevel::Info,
+                        cx.services.t("why-pick-first"),
+                    );
+                }
+                true
+            }
+            "containers.draw" => {
+                if self.drawing.is_none() && !self.start_drawing(cx.services) {
+                    cx.toast(
+                        hs_core::tool::ToastLevel::Info,
+                        cx.services.t("container-draw-pick"),
+                    );
+                }
                 true
             }
             "containers.refresh" => {
@@ -3856,6 +4116,21 @@ impl Tool for ContainersTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0206: every path that writes asks the guard itself, whatever its
+    /// button or its question asked before.
+    #[test]
+    fn every_write_asks_the_guard_where_it_starts() {
+        let code = include_str!("lib.rs");
+        for name in ["act_cluster(", "act(", "run_compose("] {
+            let body = code
+                .split(&format!("    fn {name}"))
+                .nth(1)
+                .and_then(|b| b.split("spawn").next())
+                .expect("the function");
+            assert!(body.contains("self.refused("), "{name}");
+        }
+    }
 
     /// Every Compose verb button leads with a glyph, and a verb that
     /// matches a container verb wears that verb's picture (CR-0063).

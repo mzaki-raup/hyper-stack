@@ -62,6 +62,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Patch Scripts and Text Editing
 
+- **A script that closes a batch stops at the next `## ` heading.** The one
+  for v0.30.0 ticked boxes from that heading to the end of `TASKS.md`, so 50
+  lines of older batches read as checked or Completed on `main`. Cut the
+  section at the next heading, and read `git diff TASKS.md` before the
+  commit: a `@@` below the batch is the sign.
 - **`git apply --unidiff-zero` places a hunk by its new-side line number.** Staging only some hunks of a `git diff -U0` (one commit per item) put every hunk after a dropped one a few lines off, silently: an added match arm landed one line late. Lower each kept hunk's new start by what the dropped hunks before it added (`scratchpad/stage.py` did this), then read `git diff` of what is left before committing.
 - **A backslash pair in a heredoc reaches the script as one backslash.** A Python patch script passed inline lost half its backslashes on the way (`'\\u{00A9}'` arrived as `'\u{00A9}'`, a Python escape error; a Windows path lost its separators). Write the script to a file with raw strings and run the file.
 - **Inserting an item above a function can split the function from its doc comment.** A patch that put a new struct before `fn builtin(` (CR-0111) landed between the function and the two `///` lines above it: the struct's rustdoc opened with the function's text and the function lost its own. Nothing fails - fmt, clippy and the tests are all green - so anchor an insertion on the blank line before the item's doc comment, not on the `fn` line, and read the diff around every insertion.
@@ -113,6 +118,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 - **CI runs `cargo deny check`; the local gate does not.** A branch whose `fmt`, `clippy`, tests and `--self-test` all pass locally can still go red on the runner, because `cargo deny`'s advisories come from the RustSec database and that moves on its own: run 485 failed on `RUSTSEC-2026-0433` (`pulldown-cmark` 0.13.5) with no dependency change on the branch at all. The fix is usually one line - `cargo update -p <crate>` for a patch bump - but find out first whether the code is actually exposed and say so, rather than implying a vulnerability was shipped. Run `cargo deny check` before a push if the branch has been open a while; the other CI step the local gate skips is the release build plus `--version` / `--self-test` on the exe.
 - **A local `cargo deny check` can miss a yank that CI's reports.** On 2026-12-09 and -10 it said `advisories ok` here while GitHub's runs failed with `error[yanked]` for serde 1.0.229 and then ecdsa 0.17.0 - the second time even after `cargo deny fetch`. When CI's audit disagrees with yours, read the crate's lines in the crates.io index (`https://index.crates.io/se/rd/serde`, `"yanked":true`) and `cargo update -p <crate>`; one yank fixed can uncover the next, so look at the whole audit output, not the first error - or check every crate of `Cargo.lock` against the index in one pass. The ecdsa yank came with a real advisory on `p521` (RUSTSEC-2026-0662), which only the Forgejo run showed (BUG-0120, BUG-0122).
+- **`cargo update -p` can move more of the lock file than it says.** For zbus and zvariant it printed four updates and also pointed fifteen dependencies of other crates at older copies of `windows-sys` and `getrandom` already in the file, a change to the Windows build from a Linux-only fix. Read `git diff Cargo.lock`, not the printed list; where the rest is not wanted, put back everything but the crates' own blocks and check it with `cargo metadata --locked`. Look at `deny.toml` too: an exception the bump made needless shows up as `advisory-not-detected`, and is taken out (BUG-0226, 2026-12-30).
 - **Edition 2024 reserved keyword.** `gen` fails to parse ("expected identifier, found reserved keyword"), which broke 18 places from one field. Name it `generate`.
 - **`egui::Id::new(x)`** needs `x: Hash + Debug`. A helper taking `id_salt: impl Hash` must add `+ std::fmt::Debug`, or use `Id::new(base).with(salt)`.
 - **Items after a test module.** Appending functions to a file puts them after `#[cfg(test)] mod tests`, which clippy refuses ("items after a test module"). Insert before the test module. `cat >>` is safe only for files without one.
@@ -151,9 +157,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Shell and UI Layout (egui)
 
+- **egui's whole-number fields step by 0.25, so one Increment does nothing (2026-12-29).** `DragValue::new` on an integer has a speed of 0.25 a pixel, and the arrow keys and AccessKit's Increment move it by that speed once: the result rounds back to the same number. A slider with `fixed_decimals` does the same when a pixel is less than its last decimal. Whoever steps a value from outside must look at `Response::changed` and ask for more (`hs_ui::scroll::Scroll::step`).
+- **Do not claim a touch screen to get drag to scroll.** `ScrollArea` drags on touch screens alone, and the same flag stops labels and text fields from selecting text by dragging. `hs_ui::scroll` hands on only the drags no widget took, as wheel events with a start and an end (others are smoothed and lag behind the hand), and tells egui the pointer stays where the drag began, or the area it wanders over would scroll too.
 - **A `Panel` inside a scroll area is drawn past it.** In egui 0.35 a panel sets its own clip area instead of narrowing its parent's, so panels given a floor height (`available_height().max(240.0)`) were painted over the pane below when the window was low: the GraphQL variables over the response's tabs (FEAT-0206, 2026-12-26). Give panels `available_size()`, no floor. The same goes one level down: a `ScrollArea` is never lower than 64 px by default, so in a low panel it pushes the panel over what is above it; `min_scrolled_height(0.0)` lets it shrink.
 
-- **A scroll area in a popup does not grow back.** An `egui::Area` lays its content out in the size it had the frame before, and a `ScrollArea` takes the smaller of its content and that room. The palette's list, once a query had narrowed it to a row, stayed about three rows tall for every later query and opening; the rest was below the edge, with no scroll bar to say so (BUG-0173, found taking FEAT-0182's picture). A list in an `Area` states its own height: `.max_height(h).min_scrolled_height(h)` makes it as tall as its rows, to `h`. Test it by narrowing and widening the query and reading `memory.area_rect`, not by looking at the first opening.
+- **A scroll area in a popup does not grow back.** An `egui::Area` lays its content out in the size it had the frame before, and a `ScrollArea` takes the smaller of its content and that room. The palette's list, once a query had narrowed it to a row, stayed about three rows tall for every later query and opening; the rest was below the edge, with no scroll bar to say so (BUG-0173, found taking FEAT-0182's picture). A list in an `Area` states its own height: `.max_height(h).min_scrolled_height(h)` makes it as tall as its rows, to `h`. Test it by narrowing and widening the query and reading `memory.area_rect`, not by looking at the first opening. The notifications panel had the same fault: an export's three-line message hid every entry under it, and the missing one was looked for in the code that adds it before the panel was scrolled (BUG-0222).
 - **`consume_key` with no modifiers takes the shifted key too.** egui matches a shortcut's modifiers "logically": a pattern without Shift still matches while Shift is held. Search Everywhere asked for Tab and then for Shift+Tab, so Shift+Tab went forward a tab, and its test said so (2 where 0 was expected). Ask for the combination with more modifiers first (FEAT-0182).
 - **Consuming Tab does not keep the focus.** egui moves the focus on a Tab at the start of the frame, before any widget can `consume_key` it: Search Everywhere's Tab turned its tabs and also took the keyboard out of the search field, so the next letters went nowhere. A field that uses Tab for itself sets `memory.set_focus_lock_filter(id, EventFilter { tab: true, .. })` while it has the focus (FEAT-0182).
 - **Shift's own press is a key event.** egui sends `Event::Key { key: ShiftLeft | ShiftRight }` for the modifier itself. Shift, Shift is read from `modifiers.shift` frame by frame (`hs_core::shortcuts::DoubleTap`) and cancelled by any other key, click or text in between, so Shift+A followed by Shift does not open the list; the first version counted Shift's own event as "another key" and never fired in the running app, while its unit test, which feeds the state machine directly, passed. Only the running app showed it (FEAT-0182).
@@ -444,9 +452,19 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `scope_builder`: nothing tells the panel, and it shrinks to its minimum.
   Call `ui.expand_to_include_rect(..)` with the room it should have
   (the merge editor's upper texts, FEAT-0221).
+- **Text that can be selected takes the click from the row under it**
+  (FEAT-0231, 2026-12-29). A notification's row was given `Sense::click`, but
+  its labels, drawn on it, swallowed every click that landed on a word. In a
+  row that opens something, its labels are `.selectable(false)`. The row's
+  tooltip still showed, so only a click in the app told.
 
 ## Tool-Specific: Terminal and Editor
 
+- **Bash runs a copy of `PROMPT_COMMAND` when it is an array** (FEAT-0248, 2026-12-30). A hook that adds an element to it from inside it is first run at the *next* prompt, and a prompt tool whose hook comes later (Oh My Posh) writes `PS1` again after ours at the first one. The marks' end-of-prompt is therefore missing once, and the code has to read a command without it. Git Bash, where the variable is a plain string, showed nothing of this: try a shell with a prompt tool in it.
+- **What is typed before a shell's first prompt can be eaten** by what its profile runs (FEAT-0248). A test that starts a real shell waits until the screen has been still for a moment, then types.
+- **PowerShell can start without PSReadLine** (FEAT-0248, run 988). The runner's service account has no script policy of its own, so it gets `Restricted`, and the shell prints "Cannot load PSReadline module": no marks, by design, and a test that waited for them failed there only. A test of a real shell sets the policy it needs with `PSExecutionPolicyPreference` in the shell's environment, and the other case has a test of its own.
+- **A zsh function reads arrays the way the user's options say** (FEAT-0248, 2026-12-30). Under `ksh_arrays`, `${hooks:#mine}` is the first element only, so the script that puts our prompt hooks around the user's dropped all of theirs. A function that touches their arrays starts with `emulate -L zsh`. Found only by running it: the file had been read twice and looked right.
+- **The grid does not say how many lines it has dropped** (FEAT-0248). Once the scrollback is full `history_size()` stays the same, so a line number kept from before means another line. `hs_term::commands` lets the grid keep a few more lines than the setting, feeds it no more bytes at a time than that, and cuts and counts the rest itself.
 - **The Editor's group in front is not its project.** `self.projects[self.active]` is the group of the file in front, and with an untitled file that is "Other Files", whose `root` is `None`; the tab's project folder is `self.root()`. The Maven module reader asked the first and so read nothing: no stripe button, no badges, while every unit test of the reader passed. Anything that is about the project asks `root()` (FEAT-0184).
 - **A place counted from the start of the text, once per item, is the item count times the text's size.** `byte_to_char(&text, at)` and `char_to_byte(&text, at)` walk the text from its start. Called for each of a search's matches they made Find cost 15 s for 9,797 matches spread through 16 MB, and Replace All 66 s for 10,000 in 8 MB (BUG-0130) - while a query that matched nothing, or 20,000 times near the start, looked fine, which is why it went unseen: time a search with its matches spread to the end of a large text. Items that come in order (a regex's matches do) are placed by carrying the count on from the one before. `Cursors::select_all_occurrences` counted the same way, 1.6 s for 10,000 occurrences in 8 MB (BUG-0131). The other trap of the same shape is a loop over every item inside a loop over every item: typing and deleting at many cursors moved every other cursor for each one, 3.3 s for three characters at 40,000 cursors; put the items in order and carry a running total through one pass instead (BUG-0132). And a view that culls its lines must cull what it draws on them: every cursor was asked about for every line in sight, and on one very long line every selection was handed to the painter wherever it was, 40 to 100 ms a frame at 587,820 - count the shapes in a frame's output in a test, not only the time (BUG-0132).
 - **Edits at several cursors are worked out on the text as it was, all of them, before any is made.** `delete_at_cursors` took each cursor's range as if the cursors after it had already deleted theirs - it moved a cursor down to the start of the last deletion and asked again from there. Two carets in one word then asked for ranges that overlap (Ctrl+Delete: `abc def` left `aef`, and Undo put back the wrong text because the second edit's "removed" text was read before the first edit ran), or a cursor swallowed by another's deletion deleted a further word or character of its own (Ctrl+Backspace, and Backspace at a caret on the end of a one-character selection). Take every cursor's range from the unchanged text, join the ranges that reach each other, and hand `Buffer::apply` ranges that do not meet. The comparison that passed BUG-0132 (new code beside old on 200,000 random cases) could not see it: both were wrong the same way. Compare with a model that does not share the code - mark the characters each cursor asks for, drop them, count what is left before each cursor (BUG-0133).
@@ -473,6 +491,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A thread wakes the window when it is done; the view does not ask in turn** (FEAT-0216, 2026-12-27). While a file was parsed in a thread the view asked for a repaint every 30 ms: frames for nothing, and every UI test that runs until the window is still failed (`Harness::run exceeded max_steps`) in four crates. The thread calls `request_repaint_of` once, after it has sent its result.
 - **A tree-sitter match in range can have captures outside it** (FEAT-0216, 2026-12-27). `QueryCursor::set_byte_range` picks the matches that touch the range, and a match on a JSON pair names a key ten lines above. Taking lines apart from it overflowed as soon as the first line drawn was not the file's first. Leave such captures out, and test from every line, not only from the top.
 - **A syntax tree wraps one thing in several nodes** (FEAT-0217, 2026-12-27). Rust's `if` used as a statement is an `if_expression` inside an `expression_statement` of the same extent, so "the longest range that begins on the line" took the wrapper and folded the `else` away with the `if`. A node whose first child covers all of it is left to that child (`fold::range_of`).
+- **`alacritty_terminal`'s default takes clipboard writes from any program**
+  (`Osc52::OnlyCopy`, BUG-0208). A default of a library is not the spec's:
+  name each one the spec speaks of.
+
+- **A panel at the foot opens as tall as what it shows first.** The Tests panel opened while it said "No tests were run yet", kept that one line's height, and the results had no room. `ui.set_min_height(ui.available_height())` first in the panel's content gives it the height it asked for, whatever is in it (FEAT-0254, 2026-12-31).
 
 ## Tool-Specific: Databases (tool-db)
 
@@ -500,9 +523,20 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **`Arc<T>` does not serialise without serde's `rc` feature.** Sharing the catalogue as `Arc<Catalog>` (BUG-0088) broke `serde_json::to_string(&catalog)` where it is written to its cache file; pass the value itself, `&*catalog`, rather than turning the feature on for one call.
 
 - **A Save button's file dialog answers in the frame, so its write runs in the frame too.** `hs_core::file_dialog::one` hands back the picked path inside the closure that drew the button, and the cell viewer wrote the bytes right there with `std::fs::write` - a large binary cell or a slow share held the window (BUG-0158). Hand the write to `AppRuntime::offload` and toast its answer from `drain`; a source test (`the_cell_viewer_writes_no_file_on_the_ui_thread`) keeps file writes out of the dialog's arm. The ERD's SVG export (`take_file_answer`, `DbAsk::Erd`) wrote in the frame the same way; it was left at first as a few kilobytes of text, but a slow share holds the window whatever the size, so it now goes through the same `write_cell` (BUG-0160, with `the_erd_export_writes_no_file_on_the_ui_thread`). A frame that takes a file dialog's answer is still a frame: no file I/O in it, small or not.
+- **A read-only guard that looks for the verb at the start of a statement is
+  not one** (BUG-0199). T-SQL needs no `;`, MySQL runs what `/*! … */` holds,
+  and a session set read-only is switched back with `BEGIN READ WRITE`,
+  `set_config` or `DISCARD ALL`. Classify every place a verb can run from, and
+  where that cannot be known, count it anywhere.
+
+- **Two sorted lists are only sorted together if both sort the same way.** Compare Table Data walked two samples side by side by the text of their keys, but `ORDER BY id` sends 9 before 10 and text puts it after: one row missing at 9 made every row from 10 on both new and missing, with an INSERT for each in the script (BUG-0227, 2026-12-30). The walk puts each side in its own order first. The first test for it, a missing row 1, passed on the broken code, because that list never falls out of step; run a new test on the old code before believing it.
+- **`Value::display()` is for a cell on screen, not for comparing.** It shows NULL as an empty text and cuts long bytes, so two different values compared equal and a NULL was written as `''`. Compare with `compare::text` (BUG-0227).
 
 ## Tool-Specific: Logs (tool-logs)
 
+- **Two numbers for one row (BUG-0223, 2026-12-29).** `selected` is a record's place in the window, `filtered` holds those places, and a row's own number is its place in `filtered`. The jump to a line stored the row's number as the selection, and Find Everywhere read the selection as a row's number: both right without a filter, so the tests passed, and both wrong with one. A test of anything that picks a record needs a filter that leaves some out.
+- **`drain(..=i)` in a loop moves the rest of the buffer for every line.** `LineSplitter::push` took one line at a time off the front of what it held. In chunks of a few KB nobody saw it; a file read whole is one chunk, and 12 MB took 25 s, 64 MB many minutes at "Reading…" with nothing on screen. The review of the code for speed had read the window past it and missed it; opening a real 64 MB file showed it at once. Walk the buffer and `drain` once at the end (BUG-0213).
+- **A count is no mark of what has been seen once the list is cut.** Alerts and problem reports kept "I have looked at 200,000 records"; a full window always has 200,000, so nothing was ever new again and no alert fired. Count from the first record ever read (`Shared::read_upto`), not from the front of the list (BUG-0213).
 - **Two answers to "what level is this line".** The list paints the level word it finds in the line's text (`level_span`); the level column, the filter and the time strip read `Record::level`, which the format's parser sets. Where the parser missed it the row showed a red `ERROR` over a grey bar. `parse` now ends by giving a record with no level the word the row paints, so there is one answer (BUG-0116).
 - **The syslog shape fits `time LEVEL rest`.** `SYSLOG` is a time and two words, so `2026-11-05T06:00:00 ERROR svc=api ...` matched with `ERROR` as the host and Auto picked Syslog for the whole file. `syslog_captures` refuses a host that is a level word; detection and the parser both go through it (BUG-0116).
 - **A dashboard card's id is not something to open.** The Logs dashboard sent `Entry::id` (the source's `logs://...` address) as `OpenRequest::File`; only a local path can be opened from that, and the rest failed with "os error 123". A card must send what the sidebar row sends - here the whole `SavedSource` under `SPEC_MIME` (`saved_request`) (BUG-0117).
@@ -530,6 +564,10 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A URL the user did not type can carry a sign-in too.** The form refused `user:pw@host`, but a listing's link and a redirect's address were taken as they came, and a picked entry's address is what the saved source keeps. `http::without_sign_in` is applied to every address that did not come from the form (2026-12-03).
 
 ## Tool-Specific: Containers (tool-containers)
+
+- **The kubelet stops recording an event that repeats** (FEAT-0251, 2026-12-30). After a few restarts for a failed probe there is a kill with exit code 137 and no event for it, which read as "killed from outside". A missing event proves nothing: look for the same event on an earlier run, and say "most likely".
+- **`docker logs` goes on across restarts** (FEAT-0251). Up to the end of a run is also every run before it; `--since` its start as well, where that is still known. A running container's state is of the new run, so the start of the last one is then gone.
+- **`limit_bytes` on a pod's log cuts its end, not its beginning** (FEAT-0251). Ask for more than is kept, with `tail_lines`, and cut the front here.
 - **A program's refusal matched by its words has more than one
   wording.** `sudo_refusal` matched "a password is required", which is
   classic sudo; Ubuntu 25.10 and later ship sudo-rs, which says
@@ -542,10 +580,13 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **"could not reach the engine" against a WSL host leaves three
   suspects** - `wsl.exe`, the distro name, `docker` on that distro's
   PATH - and the pane used to name none of them. A read error carries
-  the exact command line now (`Command: wsl.exe -d Ubuntu-24.04 --
-  docker ps ...`), which can be pasted into a terminal. The same
+  the exact command line now (`Command: wsl.exe -d Ubuntu-24.04
+  --exec docker ps ...`), which can be pasted into a terminal. The same
   profile the owner reported as failing (WSL, Ubuntu-24.04) lists 14
   containers here, so the next report needs that line.
+
+- **`wsl.exe -- cmd` is a shell line, `wsl.exe --exec cmd` is not.** The arguments look like an argv, yet after `--` the distribution's shell reads them: `--profile *` became the names of the files in the current folder, and a `$(…)` in a Compose file's path - which comes from a container label, so from any image - ran as a command on Up or Config. An argument that comes from a server goes through `--exec`, or is quoted for the shell it meets (SSH: `shell_quote`). The check needs a real distribution (`HS_WSL`); a test of the argv alone passed for weeks (BUG-0230, 2026-12-31).
+- **`docker compose config` leaves out what is behind a profile.** A file whose services all have `profiles:` prints an empty `services`, with no error. `--profile "*"` before the verb turns them all on (FEAT-0259, 2026-12-31).
 
 - **Compose and the container list** share the verb-click risk (see Double layout passes under Shell and UI Layout).
 - **Output must be cleared** when the selected item changes.
@@ -630,6 +671,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 - **A panel shrinks to what its first frame draws.** The message pane beside a conversation opened at its 260 px floor, not the 45 % it asks for: its first frame is a spinner, and egui stores a panel's width from its content. Copy and Save were then drawn over Preview. A frame that shows only a spinner calls `ui.set_min_width(ui.available_width())` first, and the response's header gives its actions a row of their own when it is narrow (FEAT-0227).
 - **Protobuf's JSON is canonical, not what was typed.** A duration sent as `"1.5s"` comes back as `"1.500s"`, and 64-bit numbers as text. A test that compares a round trip writes the canonical form (FEAT-0227).
+- **A doc comment is no guard: "secrets never appear here"** (BUG-0205,
+  2026-12-29). `model.rs` said so from the first day while every typed Auth
+  secret was written to three files. Say it with a test that types one, saves,
+  sends and greps the folder. And a `resolve` that leaves a reference as it is
+  when the vault is locked sends the reference: it must stop the send.
 
 ## Tool-Specific: Browser (tool-browser + browser_host)
 - **A message from a page is not a key press.** `window.ipc.postMessage` is open to any script on the page, so the first version of the key hand-back let a page fire the listed actions on a timer, twenty in a frame, and queue them while the Browser was hidden. The host now takes `hs-key:` only while the keys it names are down on the keyboard (`GetAsyncKeyState`, which a script cannot arrange) and only from the page showing; the tool acts on one a frame. A side effect to know when testing: `SendKeys` releases Ctrl within microseconds, before the page's message arrives, and about one press in three is refused - hold the keys the way a hand does (`keybd_event` down, wait, up) and every one lands (FEAT-0159).
@@ -663,8 +709,18 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **JavaScript on/off** is fixed at view creation. Flipping it rebuilds the view (`Cmd` handling in `BrowserHost::sync`).
 - **Keyboard focus.** A WebView2 child holds native keyboard focus even when egui's field has it. `SetFocus` on the parent and `wry`'s `focus_parent()` both fail; the child takes focus back on its next message, and hiding the view lost a tab. `EnableWindow(child, FALSE)` works, because a disabled window can't be focused. The host disables it while the address bar has egui focus and re-enables it on blur (`Cmd::AddressFocus`, sent every frame, since one frame's gap lets the view take the keyboard back).
 - **`open_devtools`** needs the `devtools` feature (see Releases).
+- **A page's policy does not cover every way out.** `connect-src` and
+  `default-src 'none'` say nothing of `<link rel=preconnect>` or
+  `dns-prefetch`. A view that must not reach a network needs a browser
+  process without one (`width::BROWSER_ARGS`), and other arguments need a
+  data folder of their own, or WebView2 refuses to start (FEAT-0241).
+- **`request_repaint_after` lasts until the next frame.** A frame drawn for
+  anything else forgets it, so a timer asks again on every frame until it
+  is due (the mail view that never ended, FEAT-0241).
 
 ## Tool-Specific: SFTP and Connection Forms
+
+- **Closing an SSH exec channel does not end its command** (FEAT-0249, 2026-12-30). `sleep`, `tail -F` and anything else that writes nothing went on on the host after Stop, and the row said "Stopped". `ExecStream` sends TERM before it closes. The test server ended its `sleep` on a close, which sshd does not, so the test passed while the app was wrong: a stand-in must be no kinder than the real one.
 - **"Follow Shell Folder" cannot depend on the remote prompt.** The
   xterm title (`user@host: dir`) is set by a configured bash/zsh prompt
   and by nothing else - a bare `sh`, a root prompt or a minimal
@@ -690,6 +746,17 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **Test Connection read the text box, not the form.** Settings built the profile it tests from the TOML text beside the form (`fields_text`) for every kind not on an exception list; the NoSQL form edits the draft's fields and never writes that text, so for MongoDB, CouchDB, Qdrant and Cassandra an unsaved edit was not what got tested - the saved profile was. It showed when Add a Translation replaced a row and the test still went to the old address (BUG-0104). A kind with a form of its own belongs in `settings_ui::test_profile`'s list; check a new form there (2026-12-04).
 - **Vault-locked forms.** `store_typed_secrets` used to warn and continue when the vault was locked, so the typed password was saved in the TOML. It now returns `false`, and the form must not save. Any new form must check that result before `upsert`.
 - **SSH Follow Shell Folder** reads the xterm title (`user@host: dir`). A remote prompt that doesn't set it leaves the file pane where it is.
+- **`Path::join` with a name from a server can leave the folder** (BUG-0203,
+  2026-12-29). `base.join(r"C:\x")` is `C:\x`, `..` climbs, and a Linux host
+  may name a file either way; `trim_start_matches('/')` stops neither. Every
+  server name goes through `hs_core::storage::local_under`.
+- **A size a server states is not a size to reserve** (BUG-0209, 2026-12-29).
+  `Vec::with_capacity(size)` aborts the process when it cannot be had - no
+  `Result`, every tab's work gone. Read to the end and let the buffer grow, or
+  write to disk as it arrives.
+- **A box on the shared connection form is a promise every activity keeps**
+  (BUG-0204, 2026-12-29). Read-Only was drawn for S3 and SSH, and neither read
+  it. A new flag on the form needs a reader in each tool it is shown for.
 
 ## Tool-Specific: S3 (tool-s3)
 - **"Protected" that only makes a delete harder is not read-only.** S3 asked for the bucket's name before a delete and SFTP asked before an overwrite, and both read the environment live - but neither had an Allow Writes at all, so Upload, New Folder, Rename, Permissions and the editor's save back ran on a protected environment unasked. The rule is "read-only until Allow Writes, in every tool; a new action is not covered by an old one": a tab with no session flag asks `Environments::write_lock` where a write is offered and again where it is sent. In SFTP every write job goes through `with_sftp_write`, and a test reads the source to keep it so (CR-0105).
@@ -738,6 +805,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Automation (tool-automation)
 
+- **Forgejo's compare lists the newest commit first, GitHub's the oldest** (FEAT-0252, 2026-12-30), in the same JSON shape. A driver that shares the other's parser still needs an answer from its own server.
+- **An id is not always a word of its own** (FEAT-0252, 2026-12-30). Jenkins runs a step as `/tmp/jenkins120007993.sh`, digits glued to a name, so a compare that leaves out whole words stopped at the first step of every job. Only a real server's log showed it: put a line of each into the test.
 - **Jenkins does not answer a trigger with a build.** `build` / `buildWithParameters` return a queue item in `Location`; the build exists only after the quiet period (5 s by default). Read the runs again rather than expecting a number.
 - **Jenkins hides console notes in the plain-text log** (`ESC[8mha:<base64>ESC[0m`, serialised hyperlinks). `logText/progressiveText` includes them; strip them before showing the text, never before computing offsets.
 - **Jenkins tree queries contain `[`, `]`, `{`, `}`.** reqwest sends them fine; curl needs `-g` (`--globoff`), or it fails with exit code 3.
@@ -755,6 +824,24 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Queue (tool-queue)
 
+- **Reading a quorum queue can use its messages up (2026-12-30, BUG-0228).**
+  The management API's `get` with `reject_requeue_true` is a failed delivery,
+  and past the queue's delivery limit (20 by default from RabbitMQ 4.0) the
+  message is dropped. `ack_requeue_true` is a nack, which does not count from
+  4.3 on; before that it counts too, so there a quorum queue with a limit is
+  not read. Classic queues have no such limit.
+- **Reading a RabbitMQ queue can move its head (2026-12-30, FEAT-0245,
+  BUG-0229).** A `get` with a requeue puts a classic queue's message back
+  where it was and a quorum queue's at the end; on 4.x that starts only once
+  several were read together, so a look at single reads shows a head that
+  stays. A read of the whole queue keeps its order.
+- **A live test that accepts a refusal hides a feature that never works
+  (2026-12-30, BUG-0229).** Send Back's test passed on quorum queues by being
+  refused. Assert the outcome, or print and look.
+- **A toast is not where a stopped run is told (2026-12-30, FEAT-0245).** Send
+  Back that ended after 10 of 13 said why in a toast alone; a look at the pane
+  a few seconds later showed no reason. What a run did and why it stopped
+  stays in the pane until the next run.
 - **Merging repeated commands must not drop the next one.** `while let Ok(Cmd::Refresh) = rx.try_recv() {}` stops on the first message that is not a Refresh and throws it away; a poll's Refresh followed by Consumers lost the Consumers. Use `hs_core::runtime::next_coalesced`, which keeps it.
 - **RabbitMQ's management statistics lag.** `messages_ready` is updated on the statistics interval (5 s by default), so a queue read straight after a publish still shows the old depth. The live tests poll for the depth they expect instead of reading once.
 - **RabbitMQ 4 refuses new transient queues** (`PUT /api/queues/…` with `"durable": false` answers 400). Make test queues durable and delete them.
@@ -843,6 +930,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: ETL (tool-etl)
 
+- **Hop's tags are not always the obvious ones (2026-12-30, FEAT-0247).** The
+  Oracle bulk loader writes its schema as `<shema>`, Snowflake's writes
+  `<target_schema>` and `<target_table>`, Insert/Update keeps both inside
+  `<lookup>`, and Truncate Tables calls a table `<name>`. Read them from the
+  `*Meta` class's `@HopMetadataProperty` keys, not from the dialog.
+- **Two tables that take turns in one place need an id each (2026-12-30).**
+  egui keeps a table's column widths by its id: the Not Read list, drawn
+  under the id of the list of uses, had its long Why column at the width of
+  Use. `push_id` with what tells them apart.
 - **Hop writes `/` after `${PROJECT_HOME}`, on Windows too.** `"${PROJECT_HOME}/metadata"` with the home replaced is `D:\work\etl/metadata`: it opens, and `PathBuf` equality compares parts, so a test with `assert_eq!` on the path passed while the screen showed both separators. `project::resolve` rebuilds the path from its components; the test checks the shown text, not the path (FEAT-0138, found in the running app).
 - **The same trap, one item later: `root.join("a/b.hpl")`.** The walk keeps each file as a path from the project's folder with `/` between its parts (one spelling on every platform, for the tree, the index and the stored recent list). Joining that string onto the folder for the file page and for Open in Editor showed `D:\work\etl\transforms/abort-basic.hpl`, although the entry above was a day old. A `/`-separated path of the walk is turned into a machine path only by `project::absolute`, which extends the folder part by part; nothing else joins one (FEAT-0139, found in the running app).
 - **A lock held through a file write in `spawn_blocking` still stalls the UI.** The first save of the recent list ran `list.read().save()` off the UI thread - and the read guard lived through `write_atomic`'s fsync and rename, so the next pick on the UI thread (`list.write()`) waited for the disk, and parking_lot then queues the dashboard's readers behind that writer too. Moving I/O off the UI thread is not enough when the UI thread shares a lock with it: copy what is to be written under the lock, drop the guard, then write. Two such saves must also take turns (`recent::SAVING`), because `write_atomic`'s temporary file has one name per process and two writers of it can leave neither on disk. Found in review (FEAT-0139).
@@ -907,6 +1003,35 @@ Known mistakes and their fixes. Read the section for your area before starting w
   index has no stage 2 to check out. Look at `git ls-files -u` first and
   `git rm` for a side that is not there (`hs_git::conflict::keep`,
   FEAT-0221).
+- **A nicety asked before the work holds the work up (BUG-0198).** A host's
+  version was awaited before its repositories, with a client that gives a
+  silent connection two minutes. Give a request nobody waits for its own
+  short `.timeout(..)`. It showed when Windows' Simple TCP/IP Services
+  (`simptcp`) was on: port 9 then takes a connection and never answers,
+  and `127.0.0.1:9` in a test is no longer "nothing listens there".
+- **A plain `credential.helper` answers for every host** (BUG-0200), so
+  `fetch --all` hands the token to any remote. Use
+  `credential.<scheme://host>.helper`, after the empty value that clears the
+  list.
+- **Paths after `--` are still patterns** (BUG-0201): `[id].tsx` also means
+  `i.tsx`. Set `GIT_LITERAL_PATHSPECS=1` for the commands that take paths, not
+  for `commit`, whose hooks would inherit it.
+- **`git status` runs `core.fsmonitor` from the repository's own config**
+  (BUG-0202). Every command the app starts passes `-c core.fsmonitor=false`.
+- **git has no switch that turns every filter off** (BUG-0221). Each one
+  the repository's own config names is overridden by name, with empty
+  `clean`, `smudge` and `process` and `required=false`; without the last
+  a required filter that is empty ends the command. A verb that writes
+  through a filter is refused rather than run that way, or a git-crypt
+  file is committed in plain text.
+- **A git command line does not start with its verb** (BUG-0232): the
+  engine sends `-c tag.gpgSign=false tag ..` and `--literal-pathspecs rm
+  ..`. A check on `args[0]` let those through; `trust::verb` skips the
+  options first.
+- **A hook runs on more than commit** (BUG-0232): `reference-transaction`
+  runs when any ref moves - a fetch, a new branch, a tag. Hooks are
+  turned off with `-c core.hooksPath=/dev/null` for every git in an
+  untrusted repository, not only refused on commit.
 
 ## Tool-Specific: NoSQL (tool-nosql)
 
@@ -959,6 +1084,39 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Headless and GUI Testing
 
+- **A value the whole process shares needs a test binary of its own
+  (2026-12-31, FEAT-0260).** The row density is one atomic for the process,
+  and tests of one binary run side by side: a test that sets Compact would
+  change the row heights another test is measuring. Its test is
+  `crates/hs-ui/tests/density.rs`, alone in its binary. The same holds for
+  any test that sets a process-wide switch.
+- **What a tab holds for Undo is lost with the tab (2026-12-31, FEAT-0262).**
+  Deleting a note or a request closes the tab that showed it
+  (`Action::CloseTabsShowing`), and that tab may be the one that did the
+  delete. The held item lives in the tool's module (`HELD_NOTES`,
+  `tool_api::undo`), not in the tab, and the toast's command is run in any
+  tab of that tool, or a new one.
+- **A confirmation's button is found by its plain label (2026-12-31).**
+  `hs_ui::dialog::confirm` and `form::danger_button` take "icon label" and
+  give the accessibility tree the label alone: a kittest looks for
+  `get_by_label("Delete")`, not the text with its glyph. A menu item keeps
+  the glyph.
+- **The click helper cannot open a right-click menu (2026-12-31).** Posted
+  `WM_RBUTTONDOWN` / `UP` never reach egui's `context_menu` in the scratch
+  app; a flow behind one is checked with a kittest `click_secondary()`
+  and the app check says so. To reach a palette command without a key
+  chord, bind it to a function key in the scratch folder's
+  `shortcuts.toml`.
+
+- **A click test that hits the row next to the right one** (FEAT-0250, 2026-12-30): the panel was still settling its height when the position was read. `run_steps(4)` after it opens, then find the row and click.
+- **Rows on screen are not the end of the run (2026-12-30, FEAT-0243).** A
+  result's rows are drawn while its statement still runs, and Run, Pin and
+  the swap to another query tab's results wait for the end. A test that went
+  on as soon as it saw a row passed alone and failed 5 times in 36 with
+  twelve copies at once. Wait until Run Script is enabled again, as
+  `a_pinned_result_is_compared_with_the_next_run` does.
+- **Digits are no proof that something is not on the disk.** The gRPC test looked for the answer's total, `4200`, in every file of the data folder and failed CI on a branch that never touched it: a workspace's creation time was `18:55:38.404684200`. A saved time has nine digits after the second, so any short number turns up in one sooner or later. A test that greps the data folder looks for words that no time and no id can hold (`SHIPPED`, `totalCents`), and is tried once with the thing saved on purpose (BUG-0225, 2026-12-30).
+
 - **`current_connection()` does not mean connected.** A Database tab answers it from its saved state, before the session is up, and `db.run_script` sent then does nothing, as Run is disabled. A test that waited for it passed alone and failed in a full run ("no result"). Wait for an enabled Run Script button, and check `is_disabled()`: a disabled button is found by its label too. To prove such a wait, delay `driver::connect` in `runner.rs` by 700 ms for one run: the old wait fails every time (2026-12-28, FEAT-0223).
 
 - **`wait_for` one thing, then count many, is a race.** An egui_kittest test that waits until a text is on screen once and then asserts how many places show it passes on a quiet machine and fails on a busy runner, when each place is its own read landing on its own time: `a_cluster_that_does_not_answer_is_an_error_state_with_a_way_back` saw 1, 2 and 3 of its 4 sentences in three CI runs, and kept v0.173.1 off GitHub. Step until the count you assert is reached (with a deadline), then assert it (BUG-0121, 2026-12-10).
@@ -978,7 +1136,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
   - **The start still takes the foreground once.** A new process's window is activated when it shows; `ShowWindow(SW_MINIMIZE)` hands the foreground to the window that had it, then restore without activating.
   - **A process started hidden reports a 16 x 16 helper as `MainWindowHandle`.** Find the real window with `EnumWindows`: the largest visible one of the process. Minimising the helper does nothing, which looks like the call being ignored.
   - **The wheel works:** a move to the spot (client coordinates, arriving from beside it) then `WM_MOUSEWHEEL` with the notches in the high word of `wParam` and the **screen** coordinates in `lParam`; one message scrolls about one notch whatever the count, so send several (2026-12-04). Post the move and the wheel message **together, with the UI thread held** as a click's messages are: the real pointer is not over the window, so a frame that runs between the two sees the pointer leave again and the wheel scrolls nothing - it worked or not by timing until then (2026-12-18).
-  - **What it cannot do:** a drag (the release is never seen as part of one, so a resizable edge does not move), a tooltip, and a right-click menu - the pointer is "gone" again in the frame after the click, and egui's context menu does not stay for a pointer that left (a menu that has always worked, a branch row's, does not show either, which is how to tell the driver's limit from a broken menu). Say so in the item rather than claim them; a menu's actions that also have a toolbar button or a palette command can be reached that way.
+  - **A drag works since 2026-12-29:** press, ten moves 40 ms apart with the button's bit in `wParam`, then a move **and** the release in one held batch - the pointer is "gone" after every batch, and a release without a move before it is dropped by egui-winit. **The wheel over a slider does not:** the value must have been under the pointer the frame before, and by then the pointer is gone, so the page scrolls instead.
+  - **What it cannot do:** a tooltip, and a right-click menu - the pointer is "gone" again in the frame after the click, and egui's context menu does not stay for a pointer that left (a menu that has always worked, a branch row's, does not show either, which is how to tell the driver's limit from a broken menu). Say so in the item rather than claim them; a menu's actions that also have a toolbar button or a palette command can be reached that way.
 - **A dialog that remembers its size moves its controls between opens.** Add Source opened as tall as the form last shown in it, so a script that clicked the kind picker at the first open's coordinates missed it at the second. Take a picture after opening a dialog before clicking in it. The cause is the one recorded as "Two dialogs sharing one `Modal` id share a size", here one dialog whose form changes with a picker: the modal and its grid now take the source kind into their ids (2026-12-03).
 - **`gui-smoke.ps1 wheel` could not scroll down.** `mouse_event` takes the delta as a `uint`, so `-480` was refused, and masking with `0xFFFFFFFF` did nothing because PowerShell reads that literal as the Int32 `-1`; the mask is `0xFFFFFFFFL`. Fixed 2026-10-31.
 - **AdGuard breaks loopback connections to Windows-side servers.** Found 2026-10-31; the full entry with the 2026-11-02 diagnosis and the fix that actually works now lives under "Windows Environment and Build", since it is a machine/network problem rather than a GUI-testing one. The short version: pause is not enough, stop `Adguard Service`, and the CI runner is this machine so it fails there too.
@@ -1078,6 +1237,23 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `KEY`) and substrings only for unambiguous ones (`PASSWORD`,
   `SECRET`, `TOKEN`); test with both lists (owner's report, 2026-11-07).
 - **A rule written for one kind of connection is a rule missing from the others.** Use Saved Credential read a credential's kind (password, token, API key) for Elasticsearch only, where the review had found it; every other connection's token read as a password, was offered to every form and was saved as a password with no user (BUG-0169, found on the bench when a Forgejo token was copied). When a fix names one kind, look for every other kind that keeps the same field - here every profile with a `service_auth::Credential`, the Queue's own `auth`, and a cluster's token. A check against a server that answers without a sign-in proves nothing about a credential: the bench Forgejo and Redmine serve their demo data anonymously, so read the server's own log for who signed in, or use one that refuses (the bench Jenkins).
+- **A redactor that nobody feeds redacts nothing (BUG-0197).** The log had
+  a `Redactor` from the start, its test passed, and section 9 of the
+  security document promised no secret in a log - but no code called its
+  `add`. The test gave it the value by hand, which is the step that was
+  missing. Test such a guard from the far end: put a secret in the vault,
+  write a line that holds it, and read the file.
+- **reqwest takes only `Authorization` and cookies off a redirect to another
+  host (BUG-0210, 2026-12-29).** `X-Api-Key`, `PRIVATE-TOKEN` and every other
+  header of our own is sent on. A client that carries a key is built with
+  `service_http::same_server_redirects()`, never the default policy.
+- **A guard on the button is asked before the question, and the answer comes
+  later (BUG-0206).** In between the environment can change. Ask it again in
+  the function that starts the write; a second caller is then covered too.
+- **A session opened read-only stays so (BUG-0212).** DynamoDB's store refused
+  by the flag it was opened with, but only Cassandra was reopened after Allow
+  Writes, so the unlock did nothing. A store with such a flag belongs in
+  `bakes_read_only`.
 
 ## Cross-Platform
 
@@ -1088,6 +1264,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **Platform-specific test paths** (upper-case `SystemTemp`) need canonical or case-insensitive comparison (see Release Pipeline).
 
 ## Logs and subprocesses
+
+- **A remote command without an exit status did not succeed (FEAT-0234,
+  2026-12-29).** `hs-ssh`'s exec started its status at 0, so a program ended
+  by a signal, or cut off with the connection, came back as `0`. A killed
+  one says `ExitSignal` and a lost one says nothing: both are 255 now, as
+  `ssh` itself has it. The same exec went on for a caller that had gone, so
+  Stop only hid the work: it now waits on the receiver being dropped too and
+  closes the channel. A test server that knows `killed` and `sleep`
+  (`hs_ssh::testserver`) holds both.
 
 - **A command line typed into PowerShell is not one for `cmd` (BUG-0195,
   2026-12-28).** `mvnw.cmd x` in the folder that holds it is "not

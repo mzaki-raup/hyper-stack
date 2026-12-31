@@ -896,17 +896,17 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Database: a write can pass as a read on a read-only connection (BUG-0199) | In-Progress | |
+| Database: a write can pass as a read on a read-only connection (BUG-0199) | Completed | checked on the bench's PostgreSQL, MySQL and SQL Server, 2027-01-01 |
 | Git: a saved token is given to any host (BUG-0200) | In-Progress | |
-| Git: Discard and Delete treat a file name as a pattern (BUG-0201) | In-Progress | |
-| Git: opening a folder can run a command from its .git/config (BUG-0202) | In-Progress | |
+| Git: Discard and Delete treat a file name as a pattern (BUG-0201) | Completed | checked in the app, 2027-01-01 |
+| Git: opening a folder can run a command from its .git/config (BUG-0202) | Completed | checked in the app, 2027-01-01 |
 | SFTP and S3: a name from the server can write outside its folder (BUG-0203) | In-Progress | |
 | S3 and SSH: Read-Only on a connection does nothing (BUG-0204) | In-Progress | |
 | API: a typed password or token is saved in plain text (BUG-0205) | Completed | |
 | Database and Containers: a confirmed write does not ask the guard again (BUG-0206) | In-Progress | |
 | API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | In-Progress | |
 | Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | In-Progress | |
-| SFTP: a file that claims a huge size ends the app (BUG-0209) | In-Progress | |
+| SFTP: a file that claims a huge size ends the app (BUG-0209) | In-Progress | its app check failed for a file opened for editing: BUG-0234 |
 | Service clients: an API key follows a redirect to another host (BUG-0210) | In-Progress | |
 | Analytics: Superset SQL Lab checks only the first word (BUG-0211) | In-Progress | |
 | Small gaps found by the review (BUG-0212) | In-Progress | |
@@ -950,12 +950,12 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| NoSQL: compare two documents (FEAT-0236) | In-Progress | CouchDB not tried: its image is not on this machine |
+| NoSQL: compare two documents (FEAT-0236) | Completed | checked on the bench's CouchDB, 2027-01-01 |
 | Redis: watch a key (FEAT-0237) | Completed | |
 | API: compare a response (FEAT-0238) | Completed | |
 | API: copy a request as code (FEAT-0239) | Completed | |
 | Database: chart a result (FEAT-0240) | Completed | |
-| Email: compare two messages, and a preview by width (FEAT-0241) | In-Progress | Both are built; a real Mailpit is still to be tried |
+| Email: compare two messages, and a preview by width (FEAT-0241) | Completed | checked on the bench's Mailpit, 2027-01-01 |
 | Scratchpad: link a note to a connection, issue or query (FEAT-0242) | Completed | |
 | API: a gRPC test took a saved time for a leaked answer (BUG-0225) | Completed | Test only; the app did not change |
 | Build: zbus and zvariant advisories (BUG-0226) | Completed | Linux only; no Windows build contains them |
@@ -1018,3 +1018,12 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Database: only the query tab in front keeps its unsaved text over a restart (BUG-0224) | Completed | three tabs seen over a restart in the app |
 | Git: a repository's own filter commands run without a question (BUG-0221) | Completed | off until trusted; the verbs that write through a filter wait |
 | Git: a received repository's hooks and other config commands run on the user's own verbs (BUG-0232) | Completed | the owner chose one question for all of them, 2026-12-31 |
+
+### v0.41.1 — Found by a failed release run and by the app checks
+
+| Item | State | Notes |
+|---|---|---|
+| Tests: the tracker's Start Work test can click its status dropdown too early (BUG-0233) | Completed | |
+| SFTP: a huge file opened for editing takes all the memory (BUG-0234) | Pending | the size limit is the owner's to choose |
+| Database: a statement that is only an executable comment does nothing, and says nothing (BUG-0235) | Pending | |
+| Compare dialogs open at full height before anything is chosen (BUG-0236) | Pending | |

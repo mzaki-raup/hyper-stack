@@ -162,24 +162,65 @@ Change Request : CR-0125
 
 > Filed 2026-12-31: the release run for BUG-0232 failed on this test, so that fix has not shipped yet.
 
+### BUG-0234 · SFTP: a huge file opened for editing takes all the memory
+
+- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md
+- **Source:** BUG-0209's app check, 2027-01-01
+- **Scope:** High, takes the machine down. A double-click on a remote file downloads it through `download_bytes`, which reads the whole file into memory before writing it; a file of 1 TB took over 17 GB in a minute. BUG-0209 fixed the room reserved from the host's size and the download to a file, not this path.
+- [ ] Decided: the largest file that opens for editing, and what is said above it
+- [ ] The file is refused above that size, by what is read and not only by the size the host gives
+- [ ] Test: a file that claims and sends more than the limit is refused, with memory bounded
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a sparse file on the bench host
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+### BUG-0235 · Database: a statement that is only an executable comment does nothing, and says nothing
+
+- **State:** Pending · **Spec:** docs/tools/database.md
+- **Source:** BUG-0199's app check, 2027-01-01
+- **Scope:** Low. On MySQL, Run on `/*!50000 CREATE TABLE t (x int) */` showed no result, no error and no audit line, and no table was made. Seen on a read-only connection; the cause is not read in the code yet, and a writable connection was not tried.
+- [ ] Found: where the statement is dropped
+- [ ] It is run or refused like any other statement, and the result says which
+- [ ] Test: one for the read-only and one for the writable connection
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: on the bench's MySQL
+- [ ] Docs: spec · CHANGELOG · GOTCHAS
+
+---
+
+### BUG-0236 · Compare dialogs open at full height before anything is chosen
+
+- **State:** Pending · **Spec:** .claude/rules/ui.md (a dialog is as tall as what it shows)
+- **Source:** the app checks of FEAT-0236 and FEAT-0241, 2027-01-01
+- **Scope:** Low, a look. Compare Messages and Compare Documents open as a tall empty box with one row in it; the table's header band also stops a few pixels short of the dialog's right edge.
+- [ ] The dialog is as tall as its content, before and after a choice
+- [ ] Test: its height with nothing chosen
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: Email and NoSQL
+- [ ] Docs: CHANGELOG
+
+---
+
 ### BUG-0233 · Tests: the tracker's Start Work test can click its status dropdown too early
 
-- **State:** In-Progress · **Spec:** none (a test only)
+- **State:** Completed · **Spec:** none (a test only)
 - **Branch:** chore/bench-kit (sent with that merge, so one run covers both)
 - **Source:** release run 1005 on the BUG-0232 merge, 2026-12-31: `tracker_tests::no_branch_means_nothing_else_happens` waited 15 s for the status to choose, with no list open
 - **Scope:** Small. `Bench::start` waited for the dropdown's text, which shows while the dropdown is still off (no statuses from the server yet); a click then opens nothing. The owner agreed to the change, 2026-12-31: "Yes, change it".
 - [x] The test waits until the dropdown is enabled
 - [x] Test: the tracker tests, several times over — 2026-12-31: six runs, 4 of 4 each
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: none, no code of the app changed
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: none, no code of the app changed
 - [x] Docs: CHANGELOG · GOTCHAS
-- **Notes:** fmt and clippy on the `hyperstack` crate passed here; the whole gate was not run again for a change to one test, CI runs it. The cause is read from the code and from what the failed run had on screen; the failure itself was not reproduced here.
+- **Notes:** fmt and clippy on the `hyperstack` crate passed here; the whole gate was not run again for a change to one test, CI runs it. The cause is read from the code and from what the failed run had on screen; the failure itself was not reproduced here. Gate: by CI on `730f92e3` and the release run on `f9089c78` (the run that had failed), not a local run. Shipped with app v0.202.2.
 
 ---
 
 ## v0.41.0 — Done 2026-12-31
 
-> **Shipped in:** app v0.202.1, 2026-12-31 (BUG-0224 and BUG-0221)
+> **Shipped in:** app v0.202.1, 2026-12-31 (BUG-0224 and BUG-0221); app v0.202.2, 2026-12-31 (BUG-0232)
 
 > Filed 2026-12-31: the two items still Pending, moved here from v0.31.1 so that batch is not left open by them.
 
@@ -645,7 +686,7 @@ Change Request : CR-0125
 
 ### FEAT-0236 · NoSQL: compare two documents
 
-- **State:** In-Progress · **Spec:** docs/tools/nosql.md
+- **State:** Completed · **Spec:** docs/tools/nosql.md
 - **Branch:** batch/v0.35.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** two documents side by side with their differences, from the results list.
@@ -653,9 +694,9 @@ Change Request : CR-0125
 - [x] Pick two rows, or a document and one pasted; fields compared by path, not by line order
 - [x] Test: added, removed and changed paths; key order is no difference
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — two documents of a MongoDB and a CouchDB database
+- [x] App: `--data-dir` on a scratch folder — two documents of a MongoDB and a CouchDB database
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** Compare beside the open document's Save, or `nosql.compare`: with a document of the results or a pasted one. The comparison is `hs_core::fielddiff`, the table `hs_ui::diffview`, shared with the API Client and Email. App: MongoDB 7 on a scratch server, two orders (a line put at the front of a list is one difference; a swapped key order none) and pasted JSON. Not done: the same on CouchDB, whose image is not on this machine. Security: nothing is read from or written to the server, nothing kept. Speed: the comparison runs off the UI thread, at most 5,000 rows, a text over 4 MiB is only said to differ.
+- **Notes:** Compare beside the open document's Save, or `nosql.compare`: with a document of the results or a pasted one. The comparison is `hs_core::fielddiff`, the table `hs_ui::diffview`, shared with the API Client and Email. App: MongoDB 7 on a scratch server, two orders (a line put at the front of a list is one difference; a swapped key order none) and pasted JSON. Not done: the same on CouchDB, whose image is not on this machine. Security: nothing is read from or written to the server, nothing kept. Speed: the comparison runs off the UI thread, at most 5,000 rows, a text over 4 MiB is only said to differ. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** the bench's CouchDB 3.5.3, database `orders`: Compare on `doc-1` with `doc-2` from the list gave four differences (`_id`, `_rev`, `status`, `total`).
 
 ### FEAT-0237 · Redis: watch a key
 
@@ -716,7 +757,7 @@ Change Request : CR-0125
 
 ### FEAT-0241 · Email: compare two messages, and a preview by width
 
-- **State:** In-Progress · **Spec:** docs/tools/email.md
+- **State:** Completed · **Spec:** docs/tools/email.md
 - **Branch:** batch/v0.35.0, feat/email-width-view
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** two versions of a mail compared, and the mail at phone and desktop width. The preview is cleaned text today, so the width view needs the web view and is decided in the spec first.
@@ -725,9 +766,9 @@ Change Request : CR-0125
 - [x] The width view: whether a mail's HTML may be drawn at all, and with what blocked
 - [x] Test: the compare; nothing remote is loaded by the preview
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — two mails on Mailpit
+- [x] App: `--data-dir` on a scratch folder — two mails on Mailpit
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** Compare: two mails on a stand-in that answers as Mailpit does (its image is not here), so the real server is still to be tried. Width view: the owner, 2026-12-30, "Build it, all blocked" (ADR-046). App, on the stand-in: a mail at both widths with its own picture; a hostile mail that, opened in an ordinary headless browser, made 17 requests and a silent connection, made none here, and its web, mail, download, new-window and script links and its form did nothing when pressed; none of its text was found under the data folder. Hidden under a dialog and away from the tab. Security: three layers, each tested for what it says. Speed: the page is made once; the window answered within 11 ms while the view was made and took no measurable processor time with it open (WebView2 answers messages while it is made, so a held frame would not show in that figure); it ends 30 s after it was last seen. To be tried by hand: scrolling with the mouse wheel, and the app's shortcuts after a real click in the mail - posted messages cannot show either.
+- **Notes:** Compare: two mails on a stand-in that answers as Mailpit does (its image is not here), so the real server is still to be tried. Width view: the owner, 2026-12-30, "Build it, all blocked" (ADR-046). App, on the stand-in: a mail at both widths with its own picture; a hostile mail that, opened in an ordinary headless browser, made 17 requests and a silent connection, made none here, and its web, mail, download, new-window and script links and its form did nothing when pressed; none of its text was found under the data folder. Hidden under a dialog and away from the tab. Security: three layers, each tested for what it says. Speed: the page is made once; the window answered within 11 ms while the view was made and took no measurable processor time with it open (WebView2 answers messages while it is made, so a held frame would not show in that figure); it ends 30 s after it was last seen. To be tried by hand: scrolling with the mouse wheel, and the app's shortcuts after a real click in the mail - posted messages cannot show either. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** the bench's real Mailpit 1.34.1, two mails sent to it by SMTP: Compare gave seven differences (three headers changed, one removed, two text lines changed, one removed).
 
 ### FEAT-0242 · Scratchpad: link a note to a connection, issue or query
 
@@ -982,7 +1023,7 @@ Change Request : CR-0125
 
 ### BUG-0199 · Database: a write can pass as a read on a read-only connection
 
-- **State:** In-Progress · **Spec:** docs/tools/database.md, docs/06-security.md
+- **State:** Completed · **Spec:** docs/tools/database.md, docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. T-SQL needs no `;` between statements, so `SELECT 1 DELETE FROM dbo.orders` is one statement of class Read, and SQL Server has no read-only session behind it. On PostgreSQL and MySQL the session refuses, but `BEGIN READ WRITE`, `SET transaction_read_only`, `set_config(…)`, `PREPARE … AS DELETE` with `EXPLAIN ANALYZE EXECUTE`, and a MySQL `/*! … */` comment (which the server runs) get round it.
@@ -991,9 +1032,9 @@ Change Request : CR-0125
 - [x] MySQL and MariaDB: what an executable comment holds is read
 - [x] Test: each statement above is refused; `MERGE JOIN`, `REPLACE()`, quoted names and strings are still reads
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a read-only SQL Server, PostgreSQL and MySQL on the bench refuse them, and the audit log has the refusal
+- [x] App: a read-only SQL Server, PostgreSQL and MySQL on the bench refuse them, and the audit log has the refusal
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** no SQL Server, PostgreSQL or MySQL on this machine now, so the App check is open; the tests read each statement with every engine's rules. Read for security and speed (2026-12-29): the reader runs over a statement once, when it is sent.
+- **Notes:** no SQL Server, PostgreSQL or MySQL on this machine now, so the App check is open; the tests read each statement with every engine's rules. Read for security and speed (2026-12-29): the reader runs over a statement once, when it is sent. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** read-only connections to the bench's PostgreSQL 16.14 (`BEGIN READ WRITE`, `SELECT set_config('transaction_read_only','off',false)`, `PREPARE … AS DELETE`, `SET transaction_read_only = off`), MySQL 8.4.13 (`SELECT 1 /*!50000 INTO OUTFILE … */`, `SET SESSION TRANSACTION READ WRITE`) and SQL Server 16 (`SELECT 1 DELETE FROM dbo.…`): each was refused before it was sent, and the audit log has each with outcome `refused`. A statement that is only an executable comment did nothing at all, which is BUG-0235.
 
 ### BUG-0200 · Git: a saved token is given to any host
 
@@ -1010,20 +1051,20 @@ Change Request : CR-0125
 
 ### BUG-0201 · Git: Discard and Delete treat a file name as a pattern
 
-- **State:** In-Progress · **Spec:** docs/tools/git-activity.md
+- **State:** Completed · **Spec:** docs/tools/git-activity.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High, loses work. Discard on `[id].tsx` also throws away the changes in `i.tsx` and `d.tsx`; Delete of an untracked `[cd].tmp` also deletes `c.tmp` and `d.tmp`.
 - [x] Paths are literal in every git command that takes them
 - [x] Test: stage, unstage, discard and delete of a bracketed name leave its look-alikes alone
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: Discard on such a file in the Git and Editor panes
+- [x] App: Discard on such a file in the Git and Editor panes
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** Read for security and speed (2026-12-29): no new command, only a flag.
+- **Notes:** Read for security and speed (2026-12-29): no new command, only a flag. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** with `[ab].txt`, `a.txt`, `b.txt` changed and `[cd].tmp`, `c.tmp`, `d.tmp` untracked: in the Git activity Discard on `[ab].txt` and on `[cd].tmp` left the other four as they were; in the Editor, Discard Hunk on `[ab].txt` left `a.txt` and `b.txt` changed. Not tried: the Editor's whole-file Discard and Delete, which are in a right-click menu the window helper cannot open.
 
 ### BUG-0202 · Git: opening a folder can run a command from its .git/config
 
-- **State:** In-Progress · **Spec:** docs/06-security.md §1
+- **State:** Completed · **Spec:** docs/06-security.md §1
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. `core.fsmonitor` in a repository received as a zip or from a share is run by the first `git status`. docs/06 says that opening a workspace never runs anything.
@@ -1031,9 +1072,9 @@ Change Request : CR-0125
 - [x] Decided: textconv commands are off for every diff, log and blame the app reads; `filter.*` needs a trust question and is BUG-0221
 - [x] Test: a repository with such a config is read and its command does not run
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: open one in the Git and Editor activities
+- [x] App: open one in the Git and Editor activities
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** textconv commands are off too. Read for security and speed (2026-12-29): no new command, only flags.
+- **Notes:** textconv commands are off too. Read for security and speed (2026-12-29): no new command, only flags. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** a repository whose config has `core.fsmonitor` and a `diff.*.textconv`, each writing a marker file (a plain `git status` and `git diff` wrote both): opened in the Git activity (status, a file's diff, History) and in the Editor's Commit column, neither marker was written. The trust bar of BUG-0232 showed in both for the textconv.
 
 ### BUG-0203 · SFTP and S3: a name from the server can write outside its folder
 
@@ -1047,7 +1088,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: a folder with such a file on the bench host
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App check is open for SFTP: no bench host on this machine now. Read for security and speed (2026-12-29): the check is on the name alone, before any file is made.
+- **Notes:** the App check is open for SFTP: no bench host on this machine now. Read for security and speed (2026-12-29): the check is on the name alone, before any file is made. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** SFTP, the bench's SSH host: a double-click on files named `..\..\hs-escaped.txt` and `C:\hs-escaped.txt` was refused with "cannot be a file name on this computer", and nothing was written. Still open: copying a folder and Sync Down (right-click menus), and S3.
 
 ### BUG-0204 · S3 and SSH: Read-Only on a connection does nothing
 
@@ -1061,7 +1102,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: upload, delete, rename and a presigned PUT on a read-only S3 and SFTP
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): Delete and New Folder on a read-only S3 connection were refused and its server saw no write. Upload, rename, a presigned PUT and SFTP are covered by the tests only. Read for security and speed (2026-12-29): the guard sits where the write is sent.
+- **Notes:** in the app (2026-12-29): Delete and New Folder on a read-only S3 connection were refused and its server saw no write. Upload, rename, a presigned PUT and SFTP are covered by the tests only. Read for security and speed (2026-12-29): the guard sits where the write is sent. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** SFTP on a read-only SSH host: New Folder and New File were refused ("Refused: this connection is read-only."), the server's folder unchanged, and the toolbar says Read-Only Files. Still open: upload (a native file dialog), rename and delete (menus), and the presigned PUT (the bench's S3 cannot start: its port is taken).
 
 ### BUG-0205 · API: a typed password or token is saved in plain text
 
@@ -1119,7 +1160,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: both, in a local shell and over SSH
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): the clipboard sequence in a local shell wrote nothing. The paste and SSH are covered by the tests only. Read for security and speed (2026-12-29): the escape characters are taken out once, in the paste.
+- **Notes:** in the app (2026-12-29): the clipboard sequence in a local shell wrote nothing. The paste and SSH are covered by the tests only. Read for security and speed (2026-12-29): the escape characters are taken out once, in the paste. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** over SSH the clipboard sequence wrote nothing (the clipboard's hash was the same before and after). Still open: the paste, which needs the owner's clipboard.
 
 ### BUG-0209 · SFTP: a file that claims a huge size ends the app
 
@@ -1133,7 +1174,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: a sparse file on the bench host; a large download
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App check is open: no bench host on this machine now. Read for security and speed (2026-12-29): a download holds one block at a time.
+- **Notes:** the App check is open: no bench host on this machine now. Read for security and speed (2026-12-29): a download holds one block at a time. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** **failed for a file opened for editing.** A double-click on a file that claims 1 TB did not end the app at once, but its download is read whole into memory (`download_bytes`): the app took over 17 GB in about a minute and was stopped by hand. Filed as BUG-0234. A plain download to a file was not tried.
 
 ### BUG-0210 · Service clients: an API key follows a redirect to another host
 
@@ -1172,7 +1213,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: the host key question, Print, and `EVAL` on an unlocked protected tab
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): `EVAL` asks first. The host key question and Print are covered by the tests only. Read for security and speed (2026-12-29): nothing for a frame but one flag.
+- **Notes:** in the app (2026-12-29): `EVAL` asks first. The host key question and Print are covered by the tests only. Read for security and speed (2026-12-29): nothing for a frame but one flag. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** the host key question: with a stored key of another type for the same host, connecting asked "Host Key Changed", not "New Host Key". Still open: Print.
 
 ### BUG-0222 · Shell: the notifications panel hides all but one entry
 

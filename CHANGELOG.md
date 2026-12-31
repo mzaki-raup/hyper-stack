@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: SSH - a remote file over 50 MB is no longer opened for editing, which read it whole into memory; it is refused with the limit, and Download saves it (BUG-0234).
 
 ## 0.202.2 — 2026-12-31
 

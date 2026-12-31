@@ -164,15 +164,16 @@ Change Request : CR-0125
 
 ### BUG-0234 · SFTP: a huge file opened for editing takes all the memory
 
-- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md
+- **State:** Completed · **Spec:** docs/tools/ssh-sftp.md
 - **Source:** BUG-0209's app check, 2027-01-01
 - **Scope:** High, takes the machine down. A double-click on a remote file downloads it through `download_bytes`, which reads the whole file into memory before writing it; a file of 1 TB took over 17 GB in a minute. BUG-0209 fixed the room reserved from the host's size and the download to a file, not this path.
-- [ ] Decided: the largest file that opens for editing, and what is said above it
-- [ ] The file is refused above that size, by what is read and not only by the size the host gives
-- [ ] Test: a file that claims and sends more than the limit is refused, with memory bounded
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a sparse file on the bench host
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Decided: 50 MB (the owner, 2027-01-01); above it the file is refused with its name and the limit, and Download saves it
+- [x] The file is refused above that size, by what is read and not only by the size the host gives
+- [x] Test: a file that claims and sends more than the limit is refused, with memory bounded
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: a sparse file on the bench host
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Test: `a_file_over_the_limit_is_not_read_for_editing`, seen failing before the limit went in. **App, 2027-01-01 (debug build with the fix, scratch data folder, the bench's SSH host):** a double-click on a file that claims 1 TB and on one of 60 MB was refused with the file's name and "larger than 50.0 MB", the app's memory the same before and after (558 MB) and nothing saved; a small file opened in the Editor as before. Security: the limit is checked against what arrives, so a host that states a small size or none cannot pass it; the message holds only the remote path and the limit. Speed: at most 50 MB is held, on the runtime, never the UI thread; a refusal by the stated size reads nothing.
 
 ---
 

@@ -1781,6 +1781,7 @@ ssh-refused-protected = { $env } is protected. Allow writes in the toolbar first
 ssh-folder-created = Folder created.
 ssh-uploaded = Uploaded { $name }.
 ssh-downloaded = Downloaded { $name }.
+ssh-edit-too-large = { $name } is larger than { $limit }, the most that opens for editing. Use Download to save it to a file.
 ssh-col-name = Name
 ssh-col-size = Size
 ssh-col-modified = Modified

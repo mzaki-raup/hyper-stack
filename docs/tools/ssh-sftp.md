@@ -103,6 +103,11 @@ with backoff when follow-type consumers exist (logs, tunnels); shells show a
 - **A size from the host is never trusted either** (BUG-0209): no memory is
   reserved from it, and a download is written as it arrives, to a
   `.part` file that takes the real name once it is whole.
+- **A file opens for editing up to 50 MB** (BUG-0234, the owner's choice,
+  2027-01-01): it is held in memory on its way to the Editor, so a larger
+  one is refused with its name and the limit, and Download saves it to a
+  file. The limit is checked against the size the host gives before
+  anything is read, and against what arrives.
 
 ## 6. Shell
 

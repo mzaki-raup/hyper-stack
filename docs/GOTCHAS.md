@@ -1024,6 +1024,14 @@ Known mistakes and their fixes. Read the section for your area before starting w
   a required filter that is empty ends the command. A verb that writes
   through a filter is refused rather than run that way, or a git-crypt
   file is committed in plain text.
+- **A git command line does not start with its verb** (BUG-0232): the
+  engine sends `-c tag.gpgSign=false tag ..` and `--literal-pathspecs rm
+  ..`. A check on `args[0]` let those through; `trust::verb` skips the
+  options first.
+- **A hook runs on more than commit** (BUG-0232): `reference-transaction`
+  runs when any ref moves - a fetch, a new branch, a tag. Hooks are
+  turned off with `-c core.hooksPath=/dev/null` for every git in an
+  untrusted repository, not only refused on commit.
 
 ## Tool-Specific: NoSQL (tool-nosql)
 

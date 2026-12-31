@@ -644,3 +644,34 @@ refused address is not logged, since it may carry a token.
   again when the config file's time or size changes. A file it includes
   that changes on its own is seen at the next start.
 - Not covered: a git the user starts themself in a terminal.
+
+## Addendum (2026-12-31): the trust question covers every command a repository names (BUG-0232)
+
+This replaces the list of what is asked about and what waits in the
+addendum above; the rest of it stands.
+
+- **Asked about**, when the repository's own config (or what it
+  includes, or a worktree's config) names them: `filter.*` commands,
+  `core.sshCommand`, `core.hooksPath`, `core.editor`, `sequence.editor`,
+  `core.askPass`, `core.gitProxy`, credential helpers, `gpg.*.program`,
+  `merge.*.driver`, `mergetool.*.cmd`, `diff.external`, `diff.*.command`
+  and `.textconv`, `remote.*.uploadpack`, `.receivepack` and `.vcs`, and
+  `submodule.*.update`. And every script in its hooks folder that is
+  not a `.sample` - `.git/hooks`, or where `core.hooksPath` points.
+- **A hook is shown** by its name, its size and a mark of its text, not
+  its text. One that is added, removed or written again is another
+  question, as is any changed command.
+- **Before the answer only reads are run**: status, diff, log, show,
+  blame, the lists of branches, tags, remotes and stashes, and reading
+  and writing config. Each has the filters turned off by name, hooks
+  turned off (`core.hooksPath` at a folder that is not there) and
+  `log.showSignature` off; a `diff` is run only with `--no-ext-diff`.
+- **Everything else is refused**, not run without its commands: stage,
+  commit, checkout, merge, rebase, stash, tag, fetch, pull, push, clean,
+  reset and the rest. A write would go without its filter or hook, and
+  a fetch, push, signed commit or merge would run the ssh command,
+  helper, signing program or driver the repository names.
+- A repository whose hooks were installed by a tool the user runs
+  (Git LFS, husky, pre-commit) is asked about once, like any other.
+- The mark of a hook is not a cryptographic hash: it tells a changed
+  script from an unchanged one, which is what the question needs.

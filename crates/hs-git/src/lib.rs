@@ -32,9 +32,9 @@ pub enum GitError {
     #[error("git {command}: {message}")]
     Failed { command: String, message: String },
     /// The repository's own config names filter commands the user has
-    /// not trusted yet, and this verb would write without them (BUG-0221).
+    /// not trusted yet, and this is not a verb that only reads (BUG-0221, BUG-0232).
     #[error(
-        "This repository's own filter commands are not trusted yet. Review them in the bar over its changes."
+        "This repository's own commands are not trusted yet. Review them in the bar over its changes."
     )]
     Untrusted,
 }
@@ -71,7 +71,7 @@ pub fn git_with_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<
             "-c",
             "core.fsmonitor=false",
         ])
-        // Its own filter commands too, until they are trusted (BUG-0221).
+        // Its own filters and hooks too, until they are trusted (BUG-0221).
         .args(trust::off(root).iter().flat_map(|v| ["-c", v.as_str()]))
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -202,8 +202,8 @@ pub struct Status {
     pub ahead: u32,
     pub behind: u32,
     pub files: Vec<FileStatus>,
-    /// The repository's own filter commands the user has not trusted
-    /// yet; they are off, and the verbs that need them wait (BUG-0221).
+    /// The commands the repository names that the user has not trusted
+    /// yet; until then only reads are run (BUG-0221, BUG-0232).
     pub untrusted: std::sync::Arc<Vec<trust::Named>>,
 }
 

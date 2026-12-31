@@ -1017,4 +1017,4 @@ tabs, and the Linux and macOS delivery rows (on hold).
 |---|---|---|
 | Database: only the query tab in front keeps its unsaved text over a restart (BUG-0224) | Completed | three tabs seen over a restart in the app |
 | Git: a repository's own filter commands run without a question (BUG-0221) | Completed | off until trusted; the verbs that write through a filter wait |
-| Git: a received repository's hooks and other config commands run on the user's own verbs (BUG-0232) | Pending | Filed from BUG-0221; waits for the owner's decision on how far trust goes |
+| Git: a received repository's hooks and other config commands run on the user's own verbs (BUG-0232) | Completed | the owner chose one question for all of them, 2026-12-31 |

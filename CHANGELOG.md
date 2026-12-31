@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Security: Git and Editor - the trust question covers a repository's hooks and every command its config names (ssh, credential helpers, signing, merge and diff drivers); until it is trusted only reading works (BUG-0232).
 
 ## 0.202.1 — 2026-12-31
 

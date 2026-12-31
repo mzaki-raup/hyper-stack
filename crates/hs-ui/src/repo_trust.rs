@@ -66,7 +66,9 @@ pub fn bar(
             ui.label(&labels.body);
             ui.add_space(form::ROW_GAP);
             let rows = commands.len().clamp(1, 8) as f32;
-            let height = rows * 2.0 * ui.text_style_height(&egui::TextStyle::Monospace) + 8.0;
+            let line =
+                ui.text_style_height(&egui::TextStyle::Monospace) + ui.spacing().item_spacing.y;
+            let height = rows * 2.0 * line + 8.0;
             form::scroll_well(ui, theme, "hs-repo-trust-commands", Some(height), |ui| {
                 for (key, command) in commands {
                     ui.label(egui::RichText::new(key).monospace().color(theme.text_muted));

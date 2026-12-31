@@ -158,7 +158,9 @@ Change Request : CR-0125
 
 ---
 
-## v0.41.0 — In-Progress
+## v0.41.0 — Done 2026-12-31
+
+> **Shipped in:** app v0.202.1, 2026-12-31 (BUG-0224 and BUG-0221)
 
 > Filed 2026-12-31: the two items still Pending, moved here from v0.31.1 so that batch is not left open by them.
 
@@ -190,14 +192,16 @@ Change Request : CR-0125
 
 ### BUG-0232 · Git: a received repository's hooks and other config commands run on the user's own verbs
 
-- **State:** Pending · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
+- **State:** Completed · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
+- **Branch:** fix/bug-0232
 - **Source:** found while fixing BUG-0221, 2026-12-31
-- **Scope:** Medium. BUG-0221 covers `filter.*` only. A repository received as a zip or from a share can also carry `.git/hooks/*`, `core.hooksPath`, `core.sshCommand`, `credential.helper`, `gpg.program`, `merge.<driver>.driver` and `diff.external` in its own config; git runs them when the user commits, pushes, fetches, signs or merges from the app. Not built: the owner decides whether the trust question of BUG-0221 should cover these too, and what an untrusted repository may still do.
-- [ ] Spec first: which of these the trust question covers, and what runs before the answer
-- [ ] Test: an untrusted repository's hook does not run on a commit; a trusted one's does
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: such a repository in the Git and Editor activities
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Scope:** Medium. BUG-0221 covers `filter.*` only. A repository received as a zip or from a share can also carry `.git/hooks/*`, `core.hooksPath`, `core.sshCommand`, `credential.helper`, `gpg.program`, `merge.<driver>.driver` and `diff.external` in its own config; git runs them when the user commits, pushes, fetches, signs or merges from the app. Decided by the owner, 2026-12-31: "Cover them all - One trust question for filters, hooks, ssh, credential, signing and merge commands".
+- [x] Spec first: which of these the trust question covers, and what runs before the answer
+- [x] Test: an untrusted repository's hook does not run on a commit; a trusted one's does
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: such a repository in the Git and Editor activities
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `hs_git::trust` now reads every command-naming key of the local and worktree config and the scripts in the hooks folder, and in a repository that waits runs only a list of read verbs, with filters and hooks off; BUG-0221's list of refused verbs became this list of allowed ones. The verb is found past `-c` and other options before it, which the first version did not do. **App (debug build, scratch folder, 2026-12-31):** the scratch repository of BUG-0221, already trusted for its filters, given a `pre-commit` hook and a `core.sshCommand`: the Git activity showed the bar again with its changes listed; Fetch was refused with the reason; Review Commands listed the ssh command, both filters and the hook by name and size; after Trust Repository a commit went through and the hook had run, not before. The Editor's Commit column draws the same bar from the same code and was seen for BUG-0221, not again here. Not checked: a narrow window, a linked worktree, `core.hooksPath` in the app (the default hooks folder was used), a repository with Git LFS or husky hooks. **Security:** before the answer nothing the repository names is run by the app: filters and hooks are turned off for every git, `log.showSignature` is off, `diff` runs only with `--no-ext-diff`, and whatever is not a read is refused, so the ssh command, helpers, signing programs and drivers are never reached. A hook's mark is a plain hash of its first 1 MiB, enough to tell a changed script; a git the user runs in a terminal is theirs. **Speed:** per git, one stat of the config file and one listing of the hooks folder with a stat per hook that is not a sample; `git config` and the hooks' text are read only when those change.
 
 ---
 

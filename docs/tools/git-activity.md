@@ -909,3 +909,7 @@ its changes until it is trusted: the commands are off, reading works, and
 the verbs that write through a filter wait. **Review Commands** shows
 them; **Trust Repository** turns them on for that folder. The Editor's
 Commit column shows the same bar. The rule is in docs/06-security.md.
+
+Since BUG-0232 the same bar and question cover the repository's hooks and
+the other commands its config names (ssh, credential helpers, signing,
+merge and diff drivers); until the answer only reading works.

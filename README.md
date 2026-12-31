@@ -300,13 +300,14 @@ Across every activity (2026-11-06/07):
 Editor in the rail and manages repositories SourceTree-style, apart from
 whatever the editor has open.
 
-**A repository's own filter commands wait for you**: when the config that
-came with a repository names commands for git to run on its files
-(`filter.*`, as git-crypt and LFS set up), the Git activity and the
-Editor's Commit column show a bar. Until you press Review Commands and
-Trust Repository the commands are off: reading and comparing work, and
-staging, committing and checking out wait. Filters from your own global
-git config are never asked about.
+**A repository's own commands wait for you**: when a repository brings
+commands for git to run - filters (as git-crypt and LFS set up), hook
+scripts, an ssh command, a credential helper, a signing program, a merge
+or diff driver - the Git activity and the Editor's Commit column show a
+bar. Until you press Review Commands and Trust Repository they are off:
+reading and comparing work, and everything else waits. A changed command
+or hook asks again. What your own global git config names is never asked
+about.
 
 <p align="center"><img src="docs/screenshots/git-walkthrough.gif" alt="Git activity walkthrough: the dashboard, File Status with a hunk's Stage and Discard under a paused merge, the conflict editor, the History graph with a commit's files, blame, the Git Flow panel, a branch's menu, the AI Assistant with the repository as context, Settings → Git and a credential form" width="960"></p>
 

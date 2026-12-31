@@ -467,7 +467,7 @@ fn result(ui: &mut egui::Ui, theme: &Theme, s: &Services, o: &mut Outcome) {
             theme,
             columns: &columns,
             rows: &a.rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("compare-copy-row"),
             built_in_menu: true,
@@ -475,7 +475,7 @@ fn result(ui: &mut egui::Ui, theme: &Theme, s: &Services, o: &mut Outcome) {
             empty_hint: Some(&s.t("runbook-no-rows")),
         };
         let rows = a.rows.len().clamp(1, 12) as f32;
-        let high = hs_ui::table::HEADER_HEIGHT + rows * (hs_ui::table::ROW_HEIGHT + 3.0) + 16.0;
+        let high = hs_ui::table::header_height() + rows * (hs_ui::table::row_height() + 3.0) + 16.0;
         ui.allocate_ui(
             egui::vec2(ui.available_width(), high.min(RESULT_MAX)),
             |ui| {

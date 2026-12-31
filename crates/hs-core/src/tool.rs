@@ -217,6 +217,15 @@ pub enum Action {
         level: ToastLevel,
         text: String,
     },
+    /// A saved item was deleted and can be put back (FEAT-0262): a
+    /// toast with Undo, which runs `command` in a tab of the activity
+    /// `factory_id` - any of its tabs, since the one that deleted the
+    /// item may have closed with it.
+    ToastUndo {
+        text: String,
+        factory_id: String,
+        command: String,
+    },
     SetStatus {
         text: String,
     },
@@ -385,6 +394,19 @@ impl ToolContext<'_> {
         self.actions.push(Action::Toast {
             level,
             text: text.into(),
+        });
+    }
+    /// Say an item was deleted, with Undo (see [`Action::ToastUndo`]).
+    pub fn toast_undo(
+        &mut self,
+        text: impl Into<String>,
+        factory_id: impl Into<String>,
+        command: impl Into<String>,
+    ) {
+        self.actions.push(Action::ToastUndo {
+            text: text.into(),
+            factory_id: factory_id.into(),
+            command: command.into(),
         });
     }
     pub fn status(&mut self, text: impl Into<String>) {

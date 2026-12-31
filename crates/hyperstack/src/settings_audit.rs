@@ -396,7 +396,7 @@ impl AuditPageState {
             theme,
             columns: &columns,
             rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &copy,
             built_in_menu: true,

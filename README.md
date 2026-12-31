@@ -1046,6 +1046,29 @@ connection refuses it, and each write is in the audit log.
 dropdown to scroll it, up and down or sideways, and turn the mouse wheel over
 a slider or a number field to change it.
 
+**Row Density** (Settings → Appearance, or Toggle Row Density, Ctrl+Alt+Q):
+Comfortable rows, or Compact ones that fit more of a table, a tree or a list
+in the same pane.
+
+![The same table in Compact rows](docs/screenshots/shell-compact.png)
+
+**Bring Your Work In**: in a new workspace, Home starts with a guide to what
+can be imported: a settings file, the hosts of an OpenSSH config, a database
+from its URL, Postman, Insomnia, Bruno and OpenAPI collections, an
+environment, and AWS profiles. Nothing is looked for or read until you pick
+it. Hide it when you are done; Show the First-Run Guide in the palette brings
+it back. SSH hosts come in with their host name, user, port and identity
+file, never a password.
+
+![Home's first-run guide](docs/screenshots/home-guide.png)
+
+**Undo a delete**: after you delete a connection, a note or an API request,
+folder or collection, the toast offers Undo for eight seconds (Ctrl+Alt+Z
+does the same) and the item goes back where it was. A removed connection's
+credentials are deleted from the vault only once that toast is gone.
+
+![A toast with Undo after a connection was deleted](docs/screenshots/undo-delete.png)
+
 **Incident Timeline** (Timeline on Home, Ctrl+Alt+Shift+I, or **Open
 Timeline Here** on a log record) puts a window of time on one line: the
 errors in the open logs, builds, commits, pod and container events, and your

@@ -45,7 +45,9 @@ const BODY_HEIGHT: f32 = 170.0;
 
 /// The least height a table is given above the line under it: its header
 /// and three rows.
-const TABLE_MIN_HEIGHT: f32 = hs_ui::table::HEADER_HEIGHT + 3.0 * hs_ui::table::ROW_HEIGHT;
+fn table_min_height() -> f32 {
+    hs_ui::table::header_height() + 3.0 * hs_ui::table::row_height()
+}
 
 /// How wide the quick bar's Size is: five digits and the drag value's air.
 const SIZE_WIDTH: f32 = 64.0;
@@ -311,7 +313,7 @@ fn culled_rows(ui: &mut egui::Ui, n: usize, mut draw: impl FnMut(&mut egui::Ui, 
         return;
     }
     let gap = ui.spacing().item_spacing.y;
-    let step = form::LIST_ROW_HEIGHT + gap;
+    let step = form::list_row_height() + gap;
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(width, n as f32 * step - gap),
@@ -323,7 +325,7 @@ fn culled_rows(ui: &mut egui::Ui, n: usize, mut draw: impl FnMut(&mut egui::Ui, 
     for i in first..last {
         let row = egui::Rect::from_min_size(
             rect.min + egui::vec2(0.0, i as f32 * step),
-            egui::vec2(width, form::LIST_ROW_HEIGHT),
+            egui::vec2(width, form::list_row_height()),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| draw(ui, i));
     }
@@ -1600,7 +1602,7 @@ impl SearchTab {
         // The line under the table keeps its place: the table takes what
         // is left above it.
         let note_height = ui.text_style_height(&egui::TextStyle::Body) + form::ROW_GAP;
-        let table_height = (ui.available_height() - note_height).max(TABLE_MIN_HEIGHT);
+        let table_height = (ui.available_height() - note_height).max(table_min_height());
         let mut clicked: Option<usize> = None;
         ui.allocate_ui(egui::vec2(ui.available_width(), table_height), |ui| {
             let d = &self.derived;
@@ -1608,7 +1610,7 @@ impl SearchTab {
                 theme,
                 columns: &specs,
                 rows: &d.overview_rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: true,
                 copy_row_label: &s.t("nosql-copy-row"),
                 built_in_menu: true,
@@ -1818,7 +1820,7 @@ impl SearchTab {
                     theme,
                     columns: &d.hit_specs,
                     rows: &d.hit_table.rows,
-                    row_height: hs_ui::table::ROW_HEIGHT,
+                    row_height: hs_ui::table::row_height(),
                     show_filter: false,
                     copy_row_label: &s.t("nosql-copy-row"),
                     built_in_menu: true,
@@ -2069,7 +2071,7 @@ impl SearchTab {
             theme,
             columns: &d.field_specs,
             rows: &d.field_rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("nosql-copy-row"),
             built_in_menu: true,
@@ -2124,7 +2126,7 @@ impl SearchTab {
             theme,
             columns: &specs,
             rows: &self.derived.alias_rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("nosql-copy-row"),
             built_in_menu: true,
@@ -2179,13 +2181,13 @@ impl SearchTab {
             ColumnSpec::new(s.t("nosql-search-col-error"), 180.0),
         ];
         let note_height = ui.text_style_height(&egui::TextStyle::Body) + form::ROW_GAP;
-        let table_height = (ui.available_height() - note_height).max(TABLE_MIN_HEIGHT);
+        let table_height = (ui.available_height() - note_height).max(table_min_height());
         ui.allocate_ui(egui::vec2(ui.available_width(), table_height), |ui| {
             let table = DataTable {
                 theme,
                 columns: &specs,
                 rows: &self.derived.lifecycle_rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &s.t("nosql-copy-row"),
                 built_in_menu: true,
@@ -2212,7 +2214,7 @@ fn outline(
     picked: Option<usize>,
     hit_icon: Option<&TreeIcon>,
 ) -> Option<usize> {
-    let row_height = hs_ui::table::ROW_HEIGHT;
+    let row_height = hs_ui::table::row_height();
     let mut clicked = None;
     egui::ScrollArea::both()
         .id_salt(salt)
@@ -2473,7 +2475,7 @@ mod tests {
                                 theme: &theme,
                                 columns: &cols,
                                 rows: &rows,
-                                row_height: hs_ui::table::ROW_HEIGHT,
+                                row_height: hs_ui::table::row_height(),
                                 show_filter: false,
                                 copy_row_label: "Copy",
                                 built_in_menu: true,

@@ -10,7 +10,7 @@ use hs_ui::form;
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
-use hs_ui::tree::{LABEL_FONT, LABEL_X, ROW, TreeIcon};
+use hs_ui::tree::{LABEL_FONT, LABEL_X, TreeIcon};
 
 use super::Project;
 use crate::search::{self, Hit, Index};
@@ -188,7 +188,7 @@ impl Browse {
         let out = egui::ScrollArea::vertical()
             .id_salt("etl-tree")
             .auto_shrink([false, false])
-            .show_rows(ui, ROW, self.rows.len(), |ui, range| {
+            .show_rows(ui, hs_ui::tree::row(), self.rows.len(), |ui, range| {
                 for at in range {
                     let row = self.rows[at];
                     let node = &tree.nodes[row.node];
@@ -202,7 +202,7 @@ impl Browse {
         if std::mem::take(&mut self.scroll_to_cursor)
             && let Some(at) = cursor_row
         {
-            scroll_to_row(ui, out, at, ROW);
+            scroll_to_row(ui, out, at, hs_ui::tree::row());
         }
         if let Some(at) = clicked {
             let row = self.rows[at];
@@ -431,7 +431,10 @@ fn tree_row(
     under_keys: bool,
     material: bool,
 ) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), hs_ui::tree::row()),
+        Sense::click(),
+    );
     let x0 =
         hs_ui::tree::paint_row_start(ui, theme, rect, row.depth, row.open, selected, r.hovered());
     if under_keys {

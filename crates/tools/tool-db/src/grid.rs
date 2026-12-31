@@ -140,11 +140,6 @@ fn cell_preview(v: &Value) -> String {
 
 /// The fixed strip that carries the row number, beside the scrolling table.
 const ROW_NUMBER_WIDTH: f32 = 48.0;
-/// Shared by the table and the gutter, which have to line up. Both come
-/// from `hs_ui::table`, so a result grid reads like every other table
-/// in the app (CR-0028).
-const HEADER_HEIGHT: f32 = hs_ui::table::HEADER_HEIGHT;
-const ROW_HEIGHT: f32 = hs_ui::table::ROW_HEIGHT;
 
 fn initial_width(col: &Column, rows: &[Row], i: usize) -> f32 {
     let sample = rows
@@ -246,7 +241,11 @@ pub fn show(
     // bare header band (CR-0061).
     if rows.is_empty() {
         ui.painter().text(
-            table_rect.left_top() + egui::vec2(hs_ui::table::HEADER_INDENT, HEADER_HEIGHT + 8.0),
+            table_rect.left_top()
+                + egui::vec2(
+                    hs_ui::table::HEADER_INDENT,
+                    hs_ui::table::header_height() + 8.0,
+                ),
             egui::Align2::LEFT_TOP,
             labels.empty,
             egui::FontId::proportional(12.5),
@@ -259,12 +258,12 @@ pub fn show(
     if handle.drag_started()
         && let Some(at) = ui.input(|i| i.pointer.press_origin())
     {
-        resp.dragged = if at.y < gutter.top() + HEADER_HEIGHT {
+        resp.dragged = if at.y < gutter.top() + hs_ui::table::header_height() {
             Some(GridDrag::All)
         } else {
             row_tops
                 .iter()
-                .find(|(_, top)| (*top..*top + ROW_HEIGHT).contains(&at.y))
+                .find(|(_, top)| (*top..*top + hs_ui::table::row_height()).contains(&at.y))
                 .map(|(row, _)| GridDrag::Row(*row))
         };
     }
@@ -295,7 +294,7 @@ fn grid_table(
     row_tops: &mut Vec<(usize, f32)>,
 ) {
     let mono = egui::TextStyle::Monospace;
-    let row_h = ROW_HEIGHT;
+    let row_h = hs_ui::table::row_height();
     let spacing_x = ui.spacing().item_spacing.x;
     // A selected row keeps the normal text colour (owner, 2026-11-06).
     let text_override = ui.visuals().override_text_color;
@@ -318,7 +317,7 @@ fn grid_table(
     }
     builder = builder.column(TableColumn::remainder());
     builder
-        .header(HEADER_HEIGHT, |mut header| {
+        .header(hs_ui::table::header_height(), |mut header| {
             for (i, c) in columns.iter().enumerate() {
                 header.col(|ui| {
                     let arrow = match state.sort {
@@ -490,7 +489,7 @@ fn paint_gutter(
     // so the strip does not break where it meets the columns (CR-0028).
     let head = egui::Rect::from_min_max(
         rect.min,
-        egui::pos2(rect.right(), rect.top() + HEADER_HEIGHT),
+        egui::pos2(rect.right(), rect.top() + hs_ui::table::header_height()),
     );
     painter.rect_filled(head, 0.0, theme.surface);
     painter.hline(
@@ -504,7 +503,10 @@ fn paint_gutter(
     );
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     painter.text(
-        egui::pos2(rect.right() - 6.0, rect.top() + HEADER_HEIGHT / 2.0),
+        egui::pos2(
+            rect.right() - 6.0,
+            rect.top() + hs_ui::table::header_height() / 2.0,
+        ),
         egui::Align2::RIGHT_CENTER,
         "#",
         font.clone(),
@@ -513,7 +515,7 @@ fn paint_gutter(
     for &(data_idx, top) in row_tops {
         let row = egui::Rect::from_min_max(
             egui::pos2(rect.left(), top),
-            egui::pos2(rect.right(), top + ROW_HEIGHT),
+            egui::pos2(rect.right(), top + hs_ui::table::row_height()),
         );
         if !rect.intersects(row) {
             continue;

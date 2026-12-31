@@ -37,6 +37,7 @@ pub mod send;
 mod sse;
 pub mod tls;
 mod ui;
+mod undo;
 pub mod ws;
 mod ws_tab;
 
@@ -1939,6 +1940,10 @@ impl Tool for ApiTool {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        if let Some(token) = id.strip_prefix("api.undo:") {
+            ui::undo_delete(self, token, cx);
+            return true;
+        }
         match id {
             "api.send" => {
                 self.request_send(cx);

@@ -837,7 +837,7 @@ impl MessageView {
             theme,
             columns: &columns,
             rows: &self.header_rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &copy,
             built_in_menu: true,
@@ -901,8 +901,8 @@ impl MessageView {
         // so Disposition is not cut off at the pane's edge.
         let columns = attachment_columns(i18n, ui.available_width());
         let copy = i18n.t("email-copy-row");
-        let height = (hs_ui::table::ROW_HEIGHT * (self.attach_rows.len() as f32 + 1.0)
-            + hs_ui::table::HEADER_HEIGHT
+        let height = (hs_ui::table::row_height() * (self.attach_rows.len() as f32 + 1.0)
+            + hs_ui::table::header_height()
             + 16.0)
             .min(220.0);
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
@@ -910,7 +910,7 @@ impl MessageView {
                 theme,
                 columns: &columns,
                 rows: &self.attach_rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &copy,
                 built_in_menu: true,

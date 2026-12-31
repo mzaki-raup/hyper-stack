@@ -48,6 +48,7 @@ pub fn scheme_id(app: &Appearance) -> &str {
 /// chose dark) can never swap our palette for egui's default one. System
 /// mode gives egui both palettes and lets it follow the OS.
 pub fn install(ctx: &egui::Context, app: &Appearance) {
+    crate::density::set(crate::density::Density::from_id(&app.density));
     match app.mode.as_str() {
         "system" => {
             let dark = Theme::by_name(&app.theme);

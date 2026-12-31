@@ -577,7 +577,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, s: &Services, page: &mut Page) -> 
                 theme,
                 columns: &columns,
                 rows: &view.rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &s.t("compare-copy-row"),
                 built_in_menu: false,

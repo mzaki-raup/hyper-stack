@@ -654,7 +654,7 @@ fn list(
             theme,
             columns: &columns,
             rows: &view.rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("timeline-copy-row"),
             built_in_menu: false,

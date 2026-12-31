@@ -158,53 +158,87 @@ Change Request : CR-0125
 
 ---
 
-## v0.39.0 — Planned
+## v0.40.0 — Planned
+
+> Filed 2026-12-31 from the work on v0.39.0.
+
+### FEAT-0264 · Shell: import connections from DBeaver
+
+- **State:** Pending · **Spec:** docs/05-data-model-and-storage.md
+- **Source:** the owner, 2026-12-31, choosing "Add SSH config import" for FEAT-0261, with a DBeaver import filed for later
+- **Scope:** database connections from a DBeaver `data-sources.json` the user picks, offered in the first-run guide; no password is read from DBeaver's credentials file.
+- [ ] Spec first
+- [ ] Engine, host, port, database and user per connection; what cannot be mapped is counted and left out
+- [ ] Test: a file of several engines; a connection already saved is left alone
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a made-up `data-sources.json`
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0231 · API Client: a deleted request leaves its secrets in the vault
+
+- **State:** Pending · **Spec:** docs/tools/api-client.md, docs/06-security.md
+- **Source:** the security read of FEAT-0262, 2026-12-31
+- **Scope:** deleting a request, a folder or a collection removes its file and leaves the vault entries its auth saved. Nothing is shown and nothing leaks, but the vault keeps secrets nothing names. To confirm with a test first.
+- [ ] Test: a request with a saved token is deleted; the vault no longer holds it once the Undo is gone
+- [ ] The secrets no other request uses are deleted with the item, after the Undo window
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a request with bearer auth
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.39.0 — Done 2026-12-31
 
 > Shell comfort. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0260 · Shell: row density
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md, .claude/rules/ui.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, .claude/rules/ui.md
 - **Branch:** batch/v0.39.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** Comfortable or Compact rows in tables, lists and trees.
-- [ ] Spec first
-- [ ] One value in `hs_ui` in place of the row-height constants
-- [ ] Test: both densities in the shared table; cells stay centred
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the main screens in both at the smallest window
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] One value in `hs_ui` in place of the row-height constants
+- [x] Test: both densities in the shared table; cells stay centred
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the main screens in both at the smallest window
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `hs_ui::density` holds the one value; `table::row_height()`, `table::header_height()`, `tree::row()` and `form::list_row_height()` read it in place of the constants, and every caller was renamed. Settings → Appearance → Row Density, and Toggle Row Density (Ctrl+Alt+Q). App: at the smallest window (1720 x 860), a Database result, the SSH hosts list and Settings → Connections in both; cells stay on the row's middle line. Security: nothing but a row height. Speed: one atomic read per row height; no layout is cached on it that the toggle does not repaint.
 
 ### FEAT-0261 · Shell: a first-run guide
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md, docs/05-data-model-and-storage.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/05-data-model-and-storage.md
 - **Branch:** batch/v0.39.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** one page that offers the importers there are: SSH hosts, database connections, API collections, settings.
-- [ ] Spec first
-- [ ] Shown for an empty workspace, and from the palette; it reads nothing before it is asked to
-- [ ] Test: an importer that finds nothing; not shown twice
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — an empty data folder
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Shown for an empty workspace, and from the palette; it reads nothing before it is asked to
+- [x] Test: an importer that finds nothing; not shown twice
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — an empty data folder
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** The owner chose, 2026-12-31, "Add SSH config import": the guide offers what there is (settings, a database by URL, API collections, an environment, AWS profiles) and a new import of the hosts of an OpenSSH config file the user picks. A DBeaver import is filed as FEAT-0264. App: an empty data folder shows Bring Your Work In; a made-up config of four hosts and a `Host *` saved four connections (one read back: host, user, port 2222, key path, no password), an empty file said so; with connections saved the guide is not shown at the next start; Hide This Guide; Show the First-Run Guide from the palette. Not opened in the app: the Settings, API, Environment and AWS cards, which start importers that were there before. Security: the file is one the user picks, read off the UI thread, 1 MiB and 2000 hosts at most; `Include` is not followed and `Match` blocks are passed over; names are slugged before they name a file; no password, passphrase or key is read, only the key's path. Speed: Home reads no file to draw the guide; the saves of an import are on the UI thread, one small file a host.
 
 ### FEAT-0262 · Shell: undo a delete
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md, docs/05-data-model-and-storage.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/05-data-model-and-storage.md
 - **Branch:** batch/v0.39.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a toast with Undo after a saved item is deleted, in place of nothing to go back to.
-- [ ] Spec first
-- [ ] A toast that takes one action; the item held until the toast is gone
-- [ ] What becomes of its secret meanwhile
-- [ ] Test: undo puts the item back in its place; a secret whose item stayed deleted is gone from the vault
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a note, a request and a connection
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] A toast that takes one action; the item held until the toast is gone
+- [x] What becomes of its secret meanwhile
+- [x] Test: undo puts the item back in its place; a secret whose item stayed deleted is gone from the vault
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a note, a request and a connection
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** A connection's file is removed and its secrets stay in the vault until the toast is gone (8 s), the workspace is switched or the app closes; then the secrets no profile still uses are deleted. If that cannot be done (the vault locked meanwhile), the connection is put back and a warning says so, so no secret is left behind without its profile. Notes and API items are held in memory by the tool (15 s), and put back to their row, pin and folder. Undo Last Delete (Ctrl+Alt+Z). App: a connection deleted in Settings → Connections and put back from the toast, its file gone and back; one left to expire stayed gone. Not done by hand: a note and an API collection, whose Delete is in a right-click menu the click helper cannot open; `undo_tests` does both through the menu, the confirmation and the toast's command. A connection with a secret was checked by the test, which greps the data folder, not in the app. Security: a held item keeps secret references only, never a value; a toast's command is the app's own text. Speed: the held list is empty but for a few seconds; the frame returns at once when it is. Found while reading: deleting an API request never removed secrets its auth saved (BUG-0231).
 
 ---
 
 ## v0.38.0 — Done 2026-12-31
+
+> **Shipped in:** app v0.200.0, 2026-12-31
 
 > Developer tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 

@@ -786,7 +786,7 @@ fn a_result_is_dragged_by_its_cells_and_its_row_numbers() {
         serde_json::json!({ "id": 2, "email": "b@x" })
     );
 
-    let top = h.get_by_label("a@x").rect().center().y - hs_ui::table::HEADER_HEIGHT;
+    let top = h.get_by_label("a@x").rect().center().y - hs_ui::table::header_height();
     let (body, json) = drag(&mut h, egui::pos2(gutter.x, top)).expect("every row");
     assert!(json);
     let rows: serde_json::Value = serde_json::from_str(&body).unwrap();

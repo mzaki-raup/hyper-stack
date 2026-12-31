@@ -558,6 +558,73 @@ impl Connections {
         }
         Ok(())
     }
+
+    /// Remove a profile so that the delete can still be undone
+    /// (FEAT-0262): its file goes now, its secrets stay in the vault
+    /// until [`Connections::purge_removed`], and [`Connections::restore`]
+    /// puts it back where it was. Refused while the vault is locked and
+    /// the profile holds secrets, as [`Connections::remove_with_secrets`]
+    /// is, so the purge that follows can be made.
+    pub fn remove_held(
+        &mut self,
+        id: &str,
+        secrets: &dyn crate::secrets::SecretStore,
+    ) -> Result<Option<HeldRemoval>, RemoveError> {
+        let Some(index) = self.profiles.iter().position(|p| p.id == id) else {
+            return Ok(None);
+        };
+        let profile = self.profiles[index].clone();
+        if !profile.secret_refs().is_empty() && secrets.is_locked() {
+            return Err(RemoveError::VaultLocked);
+        }
+        self.remove(id).map_err(RemoveError::Storage)?;
+        Ok(Some(HeldRemoval { profile, index }))
+    }
+
+    /// Undo [`Connections::remove_held`]: the profile is written again
+    /// and takes its old row.
+    pub fn restore(&mut self, held: HeldRemoval) -> storage::Result<()> {
+        if self.by_id(&held.profile.id).is_some() {
+            return Ok(());
+        }
+        storage::write_toml(&self.file_for(&held.profile), &held.profile)?;
+        let at = held.index.min(self.profiles.len());
+        self.profiles.insert(at, held.profile);
+        Ok(())
+    }
+
+    /// The delete stays: take the removed profile's secrets out of the
+    /// vault, but for those a profile still in the list refers to.
+    pub fn purge_removed(
+        &self,
+        held: &HeldRemoval,
+        secrets: &dyn crate::secrets::SecretStore,
+    ) -> Result<(), crate::secrets::SecretError> {
+        let still_used: std::collections::HashSet<String> = self
+            .profiles
+            .iter()
+            .flat_map(|p| p.secret_refs())
+            .map(|r| r.0)
+            .collect();
+        for r in held.profile.secret_refs() {
+            if still_used.contains(&r.0) {
+                continue;
+            }
+            match secrets.delete(&r) {
+                Ok(()) | Err(crate::secrets::SecretError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A profile [`Connections::remove_held`] took out of the list, and the
+/// row it had.
+#[derive(Debug, Clone)]
+pub struct HeldRemoval {
+    pub profile: ConnectionProfile,
+    index: usize,
 }
 
 /// Why [`Connections::remove_with_secrets`] did not finish.
@@ -778,6 +845,110 @@ mod tests {
         v.lock();
         assert!(matches!(
             conns.remove_with_secrets(&b.id, &v),
+            Err(RemoveError::VaultLocked)
+        ));
+        assert!(conns.by_id(&b.id).is_some(), "nothing changed");
+    }
+
+    /// FEAT-0262: a removed profile can be put back, in its row, with
+    /// the secret it never lost; one that stays removed takes its
+    /// secret out of the vault, and nothing of it is left on disk.
+    #[test]
+    fn an_undone_removal_is_back_in_its_row_and_a_kept_one_takes_its_secret() {
+        use crate::secrets::SecretStore;
+        let tmp = tempfile::tempdir().unwrap();
+        let v = vault(tmp.path());
+        let r = v
+            .create(
+                "web",
+                &secrecy::SecretString::from("hunter2-held".to_string()),
+            )
+            .unwrap();
+        let dir = tmp.path().join("connections");
+        let mut conns = Connections::load(&dir);
+        for name in ["alpha", "bravo", "charlie"] {
+            let c = if name == "bravo" {
+                with_secret(name, &r)
+            } else {
+                ConnectionProfile {
+                    name: name.into(),
+                    kind: "ssh".into(),
+                    ..Default::default()
+                }
+            };
+            conns.upsert(c).unwrap();
+        }
+        let names =
+            |c: &Connections| -> Vec<String> { c.all().iter().map(|p| p.name.clone()).collect() };
+        let before = names(&conns);
+        let id = conns.all()[1].id.clone();
+
+        // Removed, and held: out of the list and off the disk, the
+        // secret still in the vault.
+        let held = conns.remove_held(&id, &v).unwrap().expect("it was there");
+        assert_eq!(names(&conns), ["alpha", "charlie"]);
+        assert_eq!(names(&Connections::load(&dir)), ["alpha", "charlie"]);
+        assert!(v.get(&r).is_ok(), "the secret waits for the undo");
+
+        // Undo: the same row, the same file, the same secret.
+        conns.restore(held).unwrap();
+        assert_eq!(names(&conns), before);
+        assert_eq!(names(&Connections::load(&dir)), before);
+        assert_eq!(conns.by_id(&id).unwrap().secret_refs(), vec![r.clone()]);
+        assert!(v.get(&r).is_ok());
+
+        // Removed again, and this time it stays so.
+        let held = conns.remove_held(&id, &v).unwrap().expect("it was there");
+        conns.purge_removed(&held, &v).unwrap();
+        assert!(matches!(
+            v.get(&r),
+            Err(crate::secrets::SecretError::NotFound(_))
+        ));
+        v.lock();
+        for entry in walk(tmp.path()) {
+            let bytes = std::fs::read(&entry).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains("hunter2-held"), "{}", entry.display());
+            assert!(
+                !text.contains(&r.0),
+                "{} still names the secret",
+                entry.display()
+            );
+        }
+    }
+
+    /// A held removal is refused under a locked vault, as the plain one
+    /// is; a secret another profile uses outlives the purge; and a
+    /// vault that locks before the purge says so, for the caller to put
+    /// the profile back.
+    #[test]
+    fn a_held_removal_never_orphans_a_secret() {
+        use crate::secrets::SecretStore;
+        let tmp = tempfile::tempdir().unwrap();
+        let v = vault(tmp.path());
+        let r = v
+            .create("shared", &secrecy::SecretString::from("pw".to_string()))
+            .unwrap();
+        let mut conns = Connections::load(&tmp.path().join("connections"));
+        let a = with_secret("a", &r);
+        let b = with_secret("b", &r);
+        conns.upsert(a.clone()).unwrap();
+        conns.upsert(b.clone()).unwrap();
+
+        let held = conns.remove_held(&a.id, &v).unwrap().unwrap();
+        conns.purge_removed(&held, &v).unwrap();
+        assert!(v.get(&r).is_ok(), "b still uses it");
+
+        let held = conns.remove_held(&b.id, &v).unwrap().unwrap();
+        v.lock();
+        assert!(matches!(
+            conns.purge_removed(&held, &v),
+            Err(crate::secrets::SecretError::Locked)
+        ));
+        conns.restore(held).unwrap();
+        assert!(conns.by_id(&b.id).is_some(), "put back, secret and all");
+        assert!(matches!(
+            conns.remove_held(&b.id, &v),
             Err(RemoveError::VaultLocked)
         ));
         assert!(conns.by_id(&b.id).is_some(), "nothing changed");

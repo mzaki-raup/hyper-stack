@@ -2032,6 +2032,30 @@ fn appearance(
             }
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-ui-zoom-hint"));
+            // Comfortable or Compact rows in every table, list and tree
+            // (FEAT-0260).
+            form::label(ui, &s.t("settings-row-density"));
+            let density_label = |d: hs_ui::density::Density| match d {
+                hs_ui::density::Density::Comfortable => s.t("settings-row-density-comfortable"),
+                hs_ui::density::Density::Compact => s.t("settings-row-density-compact"),
+            };
+            let current = hs_ui::density::Density::from_id(&settings.appearance.density);
+            hs_ui::form::match_field_height(ui);
+            egui::ComboBox::from_id_salt("row-density")
+                .selected_text(density_label(current))
+                .width(form::FIELD_MIN_WIDTH)
+                .show_ui(ui, |ui| {
+                    for d in hs_ui::density::Density::ALL {
+                        if hs_ui::form::selectable_label(ui, current == d, density_label(d))
+                            .clicked()
+                        {
+                            settings.appearance.density = d.id().to_string();
+                            theme_changed = true;
+                        }
+                    }
+                });
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-row-density-hint"));
         });
     });
 

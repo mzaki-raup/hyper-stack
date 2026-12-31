@@ -1000,6 +1000,13 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: row density (FEAT-0260) | Pending | |
-| Shell: a first-run guide (FEAT-0261) | Pending | |
-| Shell: undo a delete (FEAT-0262) | Pending | |
+| Shell: row density (FEAT-0260) | Completed | |
+| Shell: a first-run guide (FEAT-0261) | Completed | |
+| Shell: undo a delete (FEAT-0262) | Completed | |
+
+### v0.40.0 — Filed from v0.39.0
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: import connections from DBeaver (FEAT-0264) | Pending | |
+| API Client: a deleted request leaves its secrets in the vault (BUG-0231) | Pending | |

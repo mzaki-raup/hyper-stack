@@ -569,7 +569,7 @@ fn result(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme, input:
                         theme,
                         columns: &shown.columns,
                         rows: &shown.rows,
-                        row_height: hs_ui::table::ROW_HEIGHT,
+                        row_height: hs_ui::table::row_height(),
                         show_filter: false,
                         copy_row_label: &s.t("table-copy-row"),
                         built_in_menu: true,
@@ -578,8 +578,8 @@ fn result(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme, input:
                     };
                     // As tall as its rows, up to a screenful: three
                     // rows do not sit in an empty well.
-                    let height = (hs_ui::table::HEADER_HEIGHT
-                        + shown.rows.len().max(1) as f32 * hs_ui::table::ROW_HEIGHT
+                    let height = (hs_ui::table::header_height()
+                        + shown.rows.len().max(1) as f32 * hs_ui::table::row_height()
                         + 16.0)
                         .clamp(120.0, 360.0);
                     form::well(ui, theme, Some(height), |ui| {

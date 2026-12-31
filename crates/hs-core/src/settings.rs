@@ -569,6 +569,9 @@ pub struct General {
     /// Fluent locale, e.g. "en"; empty = detect from the OS.
     pub language: String,
     pub show_fallback_notice: bool,
+    /// Home's first-run guide was hidden (FEAT-0261): it is not shown
+    /// again for an empty workspace, only when asked for.
+    pub guide_hidden: bool,
     /// Maximum number of undo steps kept by tools that implement their own
     /// history (image/icon edits today). Clamped to 1..=100.
     pub undo_limit: u32,
@@ -629,6 +632,9 @@ pub struct Appearance {
     pub sidebar_widths: std::collections::HashMap<String, f32>,
     pub dock_height: f32,
     pub ui_zoom: f32,
+    /// How much air a row has in tables, lists and trees: "comfortable"
+    /// or "compact" (`hs_ui::density`, FEAT-0260).
+    pub density: String,
     /// Show each tool's name under its icon in the activity rail.
     pub rail_labels: bool,
     /// Each activity's icon in its own colour; off, the icons take the
@@ -1144,6 +1150,7 @@ impl Default for General {
             restore_tabs: true,
             language: String::new(),
             show_fallback_notice: true,
+            guide_hidden: false,
             undo_limit: 20,
             log_level: "info".into(),
             double_shift_search: true,
@@ -1174,6 +1181,7 @@ impl Default for Appearance {
             sidebar_widths: std::collections::HashMap::new(),
             dock_height: 220.0,
             ui_zoom: 1.0,
+            density: "comfortable".into(),
             rail_labels: true,
             rail_coloured: false,
             // On, so turning the colours on gives the contrast this was

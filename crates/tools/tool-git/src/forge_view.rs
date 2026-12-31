@@ -496,7 +496,7 @@ impl ChecksTable {
             theme,
             columns: &self.columns,
             rows: &self.rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: "",
             // The row's menu is the view's own items, not Copy Row.

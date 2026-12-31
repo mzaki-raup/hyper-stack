@@ -752,7 +752,7 @@ pub fn detail_grid<R>(
         .striped(true)
         .spacing([16.0, 4.0])
         .min_col_width(150.0)
-        .min_row_height(crate::table::ROW_HEIGHT)
+        .min_row_height(crate::table::row_height())
         .show(ui, add)
         .inner
 }
@@ -1179,7 +1179,10 @@ pub fn list_row_icon(
 
 /// How tall a [`list_row`] without a subtitle is: a column that draws
 /// only the rows on screen lays them out by it.
-pub const LIST_ROW_HEIGHT: f32 = 34.0;
+/// Shorter when the window's rows are Compact (FEAT-0260).
+pub fn list_row_height() -> f32 {
+    crate::density::pick(34.0, 28.0)
+}
 
 /// What a row draws in its icon column.
 enum RowArt<'a> {
@@ -1204,9 +1207,9 @@ fn list_row_art(
     let subtitle = subtitle.map(hs_core::presentation::shown);
     let subtitle = subtitle.as_deref();
     let height = if subtitle.is_some() {
-        44.0
+        crate::density::pick(44.0, 38.0)
     } else {
-        LIST_ROW_HEIGHT
+        list_row_height()
     };
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), height),

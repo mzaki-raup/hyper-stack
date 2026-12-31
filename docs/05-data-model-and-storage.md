@@ -353,11 +353,18 @@ startup when more than 20 % free.
 | Insomnia v4 export, Bruno folders | same | Bruno's `.bru` grammar is simple |
 | OpenAPI 3.x (JSON/YAML), Swagger 2 | servers → api connection, operations → requests with example bodies, schemas kept for completion | re-sync keeps user edits via `seq` and id mapping |
 | curl command | single request | from clipboard |
-| `~/.ssh/config` | hosts, users, ports, identity files, ProxyJump | watch and offer re-import |
+| `~/.ssh/config` | hosts, users, ports, identity files, ProxyJump | watch and offer re-import. **Built (FEAT-0261):** a config the user picks - hosts, users, ports and the first identity file; ProxyJump is counted and left out, the file is not watched |
 | `~/.aws/credentials` + `config` | S3 profiles | secrets go straight to the vault |
 | DBeaver `data-sources.json`, `.pgpass`, `.my.cnf`, DataGrip (partial) | DB connections | passwords are not importable from DBeaver's encrypted store; prompt |
 | Docker contexts, kubeconfig | docker / k8s connections | |
 | `.env` files | environment variables | option to mark keys matching `/(pass|secret|token|key)/i` as secrets |
+
+Home's first-run guide (docs/04, addendum 2026-12-31) offers the importers
+that are built, and reads nothing until one is used. Whether it was hidden is
+`general.guide_hidden` in `settings.toml`; the row density is
+`appearance.density` (`comfortable` or `compact`). A deleted item held for
+Undo (FEAT-0262) is held in memory only: nothing is written for it, and a
+removed connection's secrets leave the vault when its toast goes.
 
 Exports: whole workspace folder (already files), Postman collection JSON,
 OpenAPI from a collection (FEAT-0225), CSV/JSON/SQL from results.

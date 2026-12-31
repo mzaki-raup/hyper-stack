@@ -1457,7 +1457,7 @@ impl SshTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &copy_label,
             // The pane has a menu of its own, below.
@@ -2838,7 +2838,7 @@ impl SshTool {
                     theme,
                     columns: &columns,
                     rows: &rows,
-                    row_height: hs_ui::table::ROW_HEIGHT,
+                    row_height: hs_ui::table::row_height(),
                     show_filter: false,
                     copy_row_label: &copy,
                     built_in_menu: true,

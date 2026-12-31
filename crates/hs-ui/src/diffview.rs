@@ -119,7 +119,7 @@ impl DiffView {
             theme,
             columns: &columns,
             rows: &self.rows,
-            row_height: crate::table::ROW_HEIGHT,
+            row_height: crate::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("diff-copy-row"),
             built_in_menu: true,

@@ -495,6 +495,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
   (`Osc52::OnlyCopy`, BUG-0208). A default of a library is not the spec's:
   name each one the spec speaks of.
 
+- **A panel at the foot opens as tall as what it shows first.** The Tests panel opened while it said "No tests were run yet", kept that one line's height, and the results had no room. `ui.set_min_height(ui.available_height())` first in the panel's content gives it the height it asked for, whatever is in it (FEAT-0254, 2026-12-31).
+
 ## Tool-Specific: Databases (tool-db)
 
 - **Postgres cancel.** A cancel request issued when a row limit is reached must be awaited before the next statement, or it can cancel that statement. Inside a transaction block it aborts the transaction, so the rest of the result must be read and dropped instead.

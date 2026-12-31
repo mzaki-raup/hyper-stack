@@ -35,13 +35,17 @@ pub mod formatter;
 mod git_ops;
 mod git_view;
 mod langver;
+mod local_history;
 mod lsp;
 mod modules;
 pub mod project;
 mod runbar;
 mod runconfigs;
 mod terminal;
+mod testrun;
+mod testview;
 mod toolwindows;
+use local_history::LocalHistory;
 use notify::Watcher;
 use serde::{Deserialize, Serialize};
 
@@ -231,6 +235,17 @@ enum DiskState {
 /// is not ordinary - a log, a dump, a minified bundle, up to
 /// [`MAX_BYTES`] - read, decoded and built into a buffer inside the frame.
 const OFF_THREAD_BYTES: u64 = 1024 * 1024;
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// What is on disk before a save writes over it, for Local History.
+fn read_to_keep(path: &Path) -> Option<Vec<u8>> {
+    let len = std::fs::metadata(path).ok()?.len();
+    let small = len <= local_history::MAX_FILE;
+    small.then(|| std::fs::read(path).ok()).flatten()
+}
 
 /// Whether a file or buffer of `len` bytes is handled off the UI thread.
 fn off_thread(len: u64) -> bool {
@@ -1026,6 +1041,7 @@ enum EditorAsk {
 enum UnsavedFor {
     Run,
     Debug,
+    Tests,
 }
 
 struct Project {
@@ -1244,6 +1260,8 @@ pub struct EditorTool {
     /// Language servers for this tab's project (completion, diagnostics,
     /// navigation).
     lsp: lsp::Lsp,
+    /// The tests run from here, and their panel.
+    tests: testview::Tests,
     /// The debug session, breakpoints and the debug panel.
     debug: debug::Debugger,
     /// Whether the work pane's left column and its stripe are showing. A
@@ -1296,6 +1314,7 @@ impl EditorTool {
             menu: None,
             zip_result: None,
             prompt: None,
+            tests: testview::Tests::default(),
             confirm_delete: None,
             deleting: Vec::new(),
             confirm_close: None,
@@ -2146,11 +2165,17 @@ impl EditorTool {
         let bytes = d.buf.to_bytes();
         let name = d.file_name();
         let file = path.clone();
+        let history = LocalHistory::for_save(cx.services, &path);
         let work = cx.services.runtime.offload(move || {
             // Off the list when the write has ended, however it ended.
             let _mark = mark;
+            let before = history.as_ref().and_then(|_| read_to_keep(&file));
             hs_core::storage::write_atomic(&file, &bytes).map_err(|e| e.to_string())?;
-            Ok(std::fs::metadata(&file).and_then(|m| m.modified()).ok())
+            let written = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+            if let Some(h) = history {
+                h.keep(&file, before.as_deref(), &bytes, now_ms());
+            }
+            Ok(written)
         });
         d.saving = Some(Saving {
             version: d.buf.version(),
@@ -2186,8 +2211,16 @@ impl EditorTool {
         d.prepare_save(trim, final_nl);
         let bytes = d.buf.to_bytes();
         let name = d.file_name();
+        let history = LocalHistory::for_save(cx.services, &path);
+        let before = history.as_ref().and_then(|_| read_to_keep(&path));
         let saved = match hs_core::storage::write_atomic(&path, &bytes) {
             Ok(()) => {
+                if let Some(h) = history {
+                    let (file, at) = (path.clone(), now_ms());
+                    cx.services
+                        .runtime
+                        .spawn_blocking(move || h.keep(&file, before.as_deref(), &bytes, at));
+                }
                 d.buf.mark_saved();
                 d.saved_mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
                 d.just_saved = Some(Instant::now());
@@ -2645,10 +2678,47 @@ impl EditorTool {
                     self.git.close_main();
                     self.open_path(p, None, cx);
                 }
+                git_view::GitAction::Restore(path, text) => self.restore_version(&path, &text, cx),
                 git_view::GitAction::CopyPath(p) => ui.ctx().copy_text(p),
                 git_view::GitAction::Toast(level, text) => cx.toast(level, text),
             }
         }
+    }
+
+    /// Local History of the document in front.
+    fn local_history(&mut self, cx: &mut ToolContext) {
+        let d = self.doc();
+        let Some(path) = d.path.clone() else {
+            cx.toast(
+                ToastLevel::Info,
+                cx.services.t("editor-local-history-no-file"),
+            );
+            return;
+        };
+        if d.loading.is_some() {
+            return;
+        }
+        let text = d.buf.text();
+        self.git.open_local_history(path, text, cx.services);
+    }
+
+    /// Put an earlier version's text into its document, as one undo step.
+    fn restore_version(&mut self, path: &Path, text: &str, cx: &mut ToolContext) {
+        let doc = self
+            .projects
+            .iter_mut()
+            .flat_map(|p| &mut p.docs)
+            .find(|d| d.path.as_deref() == Some(path) && d.loading.is_none());
+        let Some(d) = doc.filter(|d| !d.view.read_only) else {
+            let text = cx.services.t("editor-local-history-read-only");
+            cx.toast(ToastLevel::Error, text);
+            return;
+        };
+        d.view.replace_all_text(&mut d.buf, &mut d.cursors, text);
+        d.view.scroll_to_cursor();
+        self.git.close_main();
+        let text = cx.services.t("editor-local-history-restored");
+        cx.toast(ToastLevel::Success, text);
     }
 
     fn relative(&self, path: &Path) -> String {
@@ -2974,6 +3044,7 @@ impl EditorTool {
         let action = match what {
             UnsavedFor::Run => s.t("editor-run"),
             UnsavedFor::Debug => s.t("debug-button"),
+            UnsavedFor::Tests => s.t("editor-tests-run"),
         };
         let decision = hs_ui::dialog::three_way(
             ui.ctx(),
@@ -3006,6 +3077,7 @@ impl EditorTool {
         match what {
             UnsavedFor::Run => self.run_now(cx),
             UnsavedFor::Debug => self.debug_now(cx),
+            UnsavedFor::Tests => self.tests_now(cx),
         }
     }
 
@@ -3147,6 +3219,12 @@ impl EditorTool {
                     } else if item(ui, ph::DOWNLOAD_SIMPLE, s.t("editor-download")) {
                         // `take_file_answer` says where it went.
                         hs_core::download::save_copy(("editor-download", self.id), &path);
+                        close = true;
+                    }
+                    if !is_dir && item(ui, ph::CLOCK_COUNTER_CLOCKWISE, s.t("editor-local-history"))
+                    {
+                        self.open_path(path.clone(), None, cx);
+                        self.local_history(cx);
                         close = true;
                     }
                     if item(ui, ph::COPY, s.t("editor-copy-path")) {
@@ -4685,6 +4763,23 @@ impl Tool for EditorTool {
                 .resizable(true)
                 .show(ui, |ui| self.debug.panel_ui(ui, s, &theme, root.as_deref()));
         }
+        self.tests.poll();
+        if self.tests.open && !maximized {
+            let mut failed = None;
+            egui::Panel::bottom(self.id.with("tests"))
+                .default_size(240.0)
+                .size_range(80.0..=bottom_panel_max(ui))
+                .resizable(true)
+                .show(ui, |ui| failed = self.tests.panel_ui(ui, s, &theme));
+            if let Some((path, line)) = failed {
+                self.record_jump();
+                self.open_path(path, Some(line), cx);
+            }
+            if self.tests.waiting.is_some() && self.confirm_unsaved.is_none() {
+                let again = self.tests.waiting.take();
+                self.want_tests(again, cx);
+            }
+        }
         if self.lsp.panel_open && !maximized {
             let root = self.projects[self.active].root.clone();
             egui::Panel::bottom(self.id.with("problems"))
@@ -4741,6 +4836,15 @@ impl Tool for EditorTool {
                 d.view.exec_line = exec;
                 d.view.impl_slot = self.lsp.can_mark_implementations(&path);
                 d.view.impl_marks = self.lsp.impl_marks(&path, &d.buf);
+                let has_tests = matches!(d.view.language.syntax_token, "rs" | "java");
+                d.view.run_slot = has_tests;
+                if has_tests {
+                    let found = d.view.tests(&d.buf);
+                    d.view.run_marks = self.tests.marks(&path, &found);
+                }
+                if d.view.run_mark_tip.is_empty() {
+                    d.view.run_mark_tip = s.t("editor-tests-mark-tip");
+                }
                 if d.view.impl_mark_tip.is_empty() {
                     d.view.impl_mark_tip = s.t("editor-implementations-arrow-tip");
                 }
@@ -4751,15 +4855,25 @@ impl Tool for EditorTool {
                 d.view.exec_line = None;
                 d.view.impl_slot = false;
                 d.view.impl_marks.clear();
+                d.view.run_slot = false;
+                d.view.run_marks.clear();
             }
         }
         d.view.link_hover = d.path.as_deref().is_some_and(|p| self.lsp.can_follow(p));
         let r = d.view.show(ui, &mut d.buf, &mut d.cursors, &ed_theme);
         let path = d.path.clone();
+        let mut to_run = None;
         if let Some(line) = r.gutter_clicked
             && let Some(p) = &path
         {
             self.debug.toggle_breakpoint(p, line as u32 + 1);
+        }
+        if let Some(line) = r.run_mark_clicked
+            && let Some(p) = &path
+        {
+            let found = d.view.tests(&d.buf);
+            let mark = found.iter().find(|m| m.line == line).cloned();
+            to_run = mark.map(|m| testview::Wanted::Mark(p.clone(), m));
         }
         if let Some(line) = r.impl_mark_clicked
             && let Some(p) = &path
@@ -4778,6 +4892,9 @@ impl Tool for EditorTool {
         );
         self.lsp_apply_actions(cx);
         self.poll_closed_edits(cx);
+        if to_run.is_some() {
+            self.want_tests(to_run, cx);
+        }
         if r.save_requested {
             self.save_by_hand(cx);
         }
@@ -5036,6 +5153,27 @@ impl Tool for EditorTool {
                 Some("git.source_control"),
             ),
             c("git.history", "Git: Show History", Some("git.history")),
+            c(
+                "editor.run_test",
+                "Editor: Run Test at Cursor",
+                Some("editor.run_test"),
+            ),
+            c(
+                "editor.run_file_tests",
+                "Editor: Run Tests in File",
+                Some("editor.run_file_tests"),
+            ),
+            c(
+                "editor.rerun_tests",
+                "Editor: Run Last Tests Again",
+                Some("editor.rerun_tests"),
+            ),
+            c("editor.tests", "Editor: Tests Panel", Some("editor.tests")),
+            c(
+                "editor.local_history",
+                "Editor: Local History",
+                Some("editor.local_history"),
+            ),
             c("git.refresh", "Git: Refresh Status", None),
             c("editor.ai_explain", "AI: Explain Selection or File", None),
             c("editor.ai_review", "AI: Review Selection or File", None),
@@ -5226,6 +5364,11 @@ impl Tool for EditorTool {
                 }
             }
             "git.refresh" => self.git.refresh_all(),
+            "editor.local_history" => self.local_history(cx),
+            "editor.run_test" | "editor.run_file_tests" | "editor.rerun_tests" => {
+                self.test_command(id, cx);
+            }
+            "editor.tests" => self.tests.open = !self.tests.open,
             "editor.ai_explain" | "editor.ai_review" | "editor.ai_improve" => {
                 let prompt = match id {
                     "editor.ai_explain" => "ai-explain",

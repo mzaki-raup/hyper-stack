@@ -9695,6 +9695,38 @@ fn editor(
                 &s.t("settings-editor-final-newline"),
             )
             .changed();
+            changed |= form::checkbox_row_with_description(
+                ui,
+                &mut settings.editor.local_history,
+                &s.t("settings-editor-local-history"),
+                &s.t("settings-editor-local-history-hint"),
+            )
+            .changed();
+            let editor = &mut settings.editor;
+            let on = editor.local_history;
+            for (label, unit, value, range) in [
+                (
+                    "settings-editor-local-history-days",
+                    "settings-editor-local-history-days-unit",
+                    &mut editor.local_history_days,
+                    1..=365,
+                ),
+                (
+                    "settings-editor-local-history-mb",
+                    "settings-editor-local-history-mb-unit",
+                    &mut editor.local_history_mb,
+                    10..=10_000,
+                ),
+            ] {
+                form::sub_label(ui, &s.t(label));
+                let field = hs_ui::scroll::Wheel(
+                    egui::DragValue::new(value)
+                        .range(range)
+                        .suffix(format!(" {}", s.t(unit))),
+                );
+                changed |= ui.add_enabled(on, field).changed();
+                ui.end_row();
+            }
         });
     });
     form::section(ui, theme, &s.t("settings-section-editor-terminal"), |ui| {

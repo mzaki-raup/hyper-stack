@@ -21,8 +21,10 @@ pub mod mermaid;
 mod minimap;
 mod snippet;
 mod syntax;
+mod tests_in;
 pub mod view;
 
 pub use buffer::{Buffer, Encoding, Eol};
 pub use cursor::{Cursor, Cursors};
+pub use tests_in::TestMark;
 pub use view::{EditorResponse, EditorView, LineMark};

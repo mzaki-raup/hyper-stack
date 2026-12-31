@@ -46,6 +46,7 @@ HyperStack\
     │   └── default\             # built-in workspace, created on first run (layout below)
     ├── history.sqlite           # queries, requests, commands, recent files, job log (optionally encrypted)
     ├── audit\YYYY-MM.jsonl      # writes and destructive commands, no values (docs/06, FEAT-0228)
+    ├── local-history\           # earlier versions of files saved in the Editor (docs/tools/editor.md, FEAT-0253)
     ├── cache\                   # icons, schema caches, S3 listings, OpenAPI specs, response bodies
     ├── tmp\                     # scratch files; cleared on start
     ├── logs\hyperstack.YYYY-MM-DD.log

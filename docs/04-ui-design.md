@@ -697,6 +697,8 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+Alt+Shift+2 | the Patterns panel (Logs) |
 | Ctrl+Alt+Shift+3 | why the selected pod or container restarted (Containers) |
 | Ctrl+Alt+Shift+4 | compare the selected failed run with the last good one (Automation) |
+| Ctrl+Alt+Shift+5 | Local History of the open file (Editor) |
+| Ctrl+Shift+F10 | run the test at the cursor; Ctrl+Alt+Shift+T the file's, Ctrl+Shift+F9 the last ones again, Alt+4 the Tests panel (Editor) |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |

@@ -204,36 +204,38 @@ Change Request : CR-0125
 
 ---
 
-## v0.38.0 — Planned
+## v0.38.0 — In-Progress
 
 > Developer tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0253 · Editor: Local History
 
-- **State:** Pending · **Spec:** docs/tools/editor.md
+- **State:** Completed · **Spec:** docs/tools/editor.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** earlier versions of a file without Git, kept on save, compared and restored.
-- [ ] Spec first
-- [ ] Kept under the data folder with a cap by age and size; `.env` and key files left out
-- [ ] Test: a restore is one undo step; the cap; a left-out file is not kept (grep)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a file changed, compared and restored
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Kept under the data folder with a cap by age and size; `.env` and key files left out
+- [x] Test: a restore is one undo step; the cap; a left-out file is not kept (grep)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a file changed, compared and restored
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Rust file changed, saved, compared with each kept version and restored; the file on disk changed only at the next save. Security: a version is a plain copy, so `.env` files, keys, credential files by name, a text with a private key and a text with a value of the vault are not kept (a test greps the folder); a password typed into another file is copied with it, which the spec says. Speed: reading, writing and comparing are off the UI thread; 5 MB a file, 30 days and 200 MB in all.
 
 ### FEAT-0254 · Editor: run one test
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §18
+- **State:** Completed · **Spec:** docs/tools/editor.md §18
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** an icon beside a test, and a tree of what passed and failed.
-- [ ] Spec first
-- [ ] Which languages first: Java and Rust; found from the syntax tree
-- [ ] The result read from the runner's report
-- [ ] Test: tests found in both; a failure leads to its line
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a Maven and a Cargo project
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Which languages first: Java and Rust; found from the syntax tree
+- [x] The result read from the runner's report
+- [x] Test: tests found in both; a failure leads to its line
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a Maven and a Cargo project
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Cargo project (from the gutter, 2 passed and 1 failed, then mended) and a Maven project with JUnit 6 (one test, then its class). Found there and fixed: the panel opened as low as its empty state. Gradle is covered by unit tests only. Security: the command is an argument list, never a shell line; a name comes from the syntax tree; the process ends with its whole tree on Stop. Speed: tests are found again only when the text changed; the run is a job, its output capped at 20,000 lines, and the reports are read off the UI thread.
 
 ### FEAT-0255 · Git: bisect
 

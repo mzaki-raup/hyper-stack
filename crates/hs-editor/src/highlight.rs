@@ -46,6 +46,10 @@ pub trait Colours: Send {
     fn folds(&mut self, _buf: &Buffer, _lines: &Range<usize>) -> Option<Vec<(usize, usize)>> {
         None
     }
+    /// The tests in the text (editor.md §18.10); none without a syntax tree.
+    fn tests(&mut self, _buf: &Buffer) -> Vec<crate::TestMark> {
+        Vec::new()
+    }
     #[cfg(test)]
     fn parsing(&self) -> bool {
         false

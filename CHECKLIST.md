@@ -987,8 +987,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Editor: Local History (FEAT-0253) | Pending | |
-| Editor: run one test (FEAT-0254) | Pending | |
+| Editor: Local History (FEAT-0253) | Completed | |
+| Editor: run one test (FEAT-0254) | Completed | |
 | Git: bisect (FEAT-0255) | Pending | |
 | Tracker: start work on an issue (FEAT-0256) | Pending | |
 | Browser: send a captured request to the API client (FEAT-0257) | Pending | |

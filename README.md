@@ -277,6 +277,8 @@ Across every activity (2026-11-06/07):
 | **Debugger** — breakpoints in the gutter (F9), the stopped line with an arrow, Continue/Step controls (F5, F10, F11), and the Variables tab of the debug panel; adapters (CodeLLDB, lldb-dap, debugpy, delve, netcoredbg) are installed by you, configurations come from `.hyperstack/debug.json`, `.vscode/launch.json` or are generated; with the Log Level at Debug, every request, response and event of a session is written to the log by its name and numbers, never its values | **Call Stack** — frames of the paused thread; clicking one shows its variables and line |
 | ![AI Cascade](docs/screenshots/editor-ai-cascade.png) | |
 | **Cascade** — toggle it beside the scope to keep the assistant working on the updated file, one reviewable step at a time | **Terminal in the editor** (Ctrl+`) — a shell at the foot of the pane, started in the project's folder, several side by side; Run (F5) and Build go there, and a web app opens in the Browser at the address it prints |
+| ![Local History](docs/screenshots/editor-local-history.png) | ![One test class run from the gutter](docs/screenshots/editor-tests.png) |
+| **Local History** (Ctrl+Alt+Shift+5) — earlier versions of a file, kept on each save without Git: pick one to see what changed since, and Restore puts it back as one undo step. 30 days and 200 MB by default, set or turned off in Settings → Editor; `.env`, key and credential files are never kept | **Run a test** (Ctrl+Shift+F10) — an arrow beside each Rust and Java test, module and class runs just that, with Cargo, Maven or Gradle; the Tests panel (Alt+4) lists what failed first, with its output, and a click goes to the line it failed on |
 
 ### Git
 

@@ -1379,3 +1379,12 @@ patterns, with the sidebar hidden.
 
 `automation-compare.png`: a Jenkins job run twice, the second time with
 `FAIL` set.
+
+## 2026-12-31: the developer tools (FEAT-0253 to FEAT-0259)
+
+From the debug build of `batch/v0.38.0` on a scratch `--data-dir`, quantised
+with `magick -colors 256 -depth 8`; every project and name is made up.
+
+`editor-local-history.png`: a small Cargo project, one line changed and saved.
+
+`editor-tests.png`: a small Maven project with a mistake in it, one class run.

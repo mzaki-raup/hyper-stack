@@ -586,6 +586,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
   containers here, so the next report needs that line.
 
 - **`wsl.exe -- cmd` is a shell line, `wsl.exe --exec cmd` is not.** The arguments look like an argv, yet after `--` the distribution's shell reads them: `--profile *` became the names of the files in the current folder, and a `$(…)` in a Compose file's path - which comes from a container label, so from any image - ran as a command on Up or Config. An argument that comes from a server goes through `--exec`, or is quoted for the shell it meets (SSH: `shell_quote`). The check needs a real distribution (`HS_WSL`); a test of the argv alone passed for weeks (BUG-0230, 2026-12-31).
+- **`docker compose config` leaves out what is behind a profile.** A file whose services all have `profiles:` prints an empty `services`, with no error. `--profile "*"` before the verb turns them all on (FEAT-0259, 2026-12-31).
 
 - **Compose and the container list** share the verb-click risk (see Double layout passes under Shell and UI Layout).
 - **Output must be cleared** when the selected item changes.

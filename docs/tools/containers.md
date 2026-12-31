@@ -741,3 +741,10 @@ sentence how its last run ended, then what that rests on. Back to the List close
   memory limit, probes or health check, restart policy.
 - **Bounds:** the last 200 lines and at most 256 KB of a log. Secrets this
   session knows are masked in the log and the events. Nothing is stored.
+
+## Addendum (2026-12-31): Draw Diagram (FEAT-0259)
+
+A Compose project that has its files, or the one namespace a cluster tab is
+narrowed to, opens as an architecture diagram in Graphics (Ctrl+Alt+D). What
+is in it, and what never is, is in graphics.md. Both are reads and are offered
+on a protected host too.

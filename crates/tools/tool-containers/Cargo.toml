@@ -13,6 +13,7 @@ publish.workspace = true
 hs-core = { workspace = true }
 hs-ui = { workspace = true }
 hs-container = { workspace = true }
+hs-diagram = { workspace = true }
 egui = { workspace = true }
 serde = { workspace = true }
 chrono = { workspace = true }

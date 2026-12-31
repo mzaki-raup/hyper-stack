@@ -204,7 +204,7 @@ Change Request : CR-0125
 
 ---
 
-## v0.38.0 — In-Progress
+## v0.38.0 — Done 2026-12-31
 
 > Developer tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
@@ -297,17 +297,18 @@ Change Request : CR-0125
 
 ### FEAT-0259 · Graphics: a diagram from Compose or a namespace
 
-- **State:** Pending · **Spec:** docs/tools/graphics.md
+- **State:** Completed · **Spec:** docs/tools/graphics.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** an architecture diagram of a Compose file, or of a Kubernetes namespace, to edit after.
-- [ ] Spec first
-- [ ] Compose services, ports, networks and depends_on; workloads, services and ingresses
-- [ ] Passed as an `OpenRequest`: no tool depends on another
-- [ ] Test: a Compose file with networks; a value from its environment is never drawn
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the bench's own Compose file
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Compose services, ports, networks and depends_on; workloads, services and ingresses
+- [x] Passed as an `OpenRequest`: no tool depends on another
+- [x] Test: a Compose file with networks; a value from its environment is never drawn
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the bench's own Compose file
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: the bench's own Compose file, all 54 services (found there and fixed: `compose config` leaves out what is behind a profile, and many boxes stood five to a row), a namespace of a local k3s, and an empty one, which says so. Security: only names, images, ports and links are read into the diagram; a test puts a value in `environment` and looks for it in the document; what `compose config` prints is dropped after. Speed: asked for off the UI thread; 4 MB of YAML and 200 boxes at most, what is left out is said.
 
 ### BUG-0230 · Containers: a value from a container's label is run by the shell in WSL
 

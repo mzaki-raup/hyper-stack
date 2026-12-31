@@ -702,6 +702,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+Alt+B | bisect; then Ctrl+Alt+G good, Ctrl+Alt+N bad, Ctrl+Alt+K skip, Ctrl+Alt+Shift+B stop (Git) |
 | Ctrl+Alt+S | start work on the issue (Tracker) |
 | Ctrl+Alt+R | the requests the page makes (Browser) |
+| Ctrl+Alt+D | draw the Compose project or namespace as a diagram (Containers) |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |

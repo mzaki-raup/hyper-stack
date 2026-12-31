@@ -18,6 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Browser: Requests lists what the page in front asks its servers for, and opens one in the API client with its method, headers and body; nothing is written to disk (FEAT-0257)
 - Devtools: Chains runs the output of one tool into the next - Base64 to gzip to JSON - and saves the steps under a name, never the input (FEAT-0258)
 - Containers: with an engine in WSL, a value from a container's label, such as its Compose file's path, is no longer read by the distribution's shell, which ran a `$(…)` in it as a command (BUG-0230)
+- Containers and Graphics: Draw Diagram makes an architecture diagram of a Compose project or a Kubernetes namespace, and Import takes a Compose file; no value of an environment is ever drawn (FEAT-0259)
 
 ## 0.199.1 — 2026-12-30
 

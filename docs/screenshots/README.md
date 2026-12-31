@@ -1397,3 +1397,5 @@ with `magick -colors 256 -depth 8`; every project and name is made up.
 httpbin.
 
 `devtools-chain.png`: a made-up order, gzipped and in Base64.
+
+`graphics-from-namespace.png`: a namespace of a local k3s with a made-up shop.

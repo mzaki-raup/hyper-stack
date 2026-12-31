@@ -925,6 +925,8 @@ empty, and Listening Ports' Kill asking before it acts.
 | **Proper node shapes** — the database is a cylinder, decisions are diamonds and the Outline carries a shape icon for every node | **Save to Project** — pick an open Editor project, keep `docs/diagrams`, name the file |
 | ![Edge properties](docs/screenshots/graphics-edge-properties.png) | ![Sequence](docs/screenshots/graphics-sequence.png) |
 | **Edge editing** — select an edge from the Outline to edit its label, arrow, route, dashed or dotted line, waypoints and deletion | **Sequence template** — Client, API and Database with labelled request and insert messages |
+| ![A Kubernetes namespace drawn](docs/screenshots/graphics-from-namespace.png) | |
+| **From Compose or a namespace** — Draw Diagram (Ctrl+Alt+D) in Containers, or Import → Compose File…: services with their images and ports, networks as frames, `depends_on`, ingresses and what each service leads to, as an architecture diagram to edit. Values of the environment are never drawn | |
 
 **Implemented (2026-10-20):** the activity shell, the dashboard and Recent
 list, the separate Image and Icon tabs, Convert to Icon and icon colour-key

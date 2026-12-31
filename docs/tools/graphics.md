@@ -422,3 +422,32 @@ Recent has **Clear Recent** and a per-entry remove, each confirmed; the stored l
 - The same limit holds for every other picture the app draws; that is
   `hs_ui::texfit::FitLoader`, installed with the image loaders, and the
   fit in Analytics' panel picture.
+
+## Addendum (2026-12-31): a diagram from Compose or a namespace (FEAT-0259)
+
+An architecture diagram made from what is there, to edit after. It opens as a
+new, unsaved diagram.
+
+- **Where it starts:** Import → Compose File… in the diagram editor;
+  **Draw Diagram** on a Compose project and beside the namespace picker of a
+  cluster in Containers (Ctrl+Alt+D). Containers makes the document with
+  `hs_diagram::stack` and hands it over as an `OpenRequest` with
+  `GRAPHICS_MIME`; neither tool depends on the other.
+- **Compose:** a box for each service with its image (or `build`) and its
+  ports (`8080 → 80`), a frame for each network, an arrow for each
+  `depends_on`. A service on several networks stands in the frame of the
+  first and names the others (`+ back`). A project's files are read as
+  `compose config` renders them, so several files and `extends` are merged,
+  with every profile on. A file read on its own is drawn as it is: `${NAME:-8080}` as its default,
+  `${NAME}` as `?`, and `include` and `extends` are not followed.
+- **A namespace:** ingresses with their hosts, services with their ports, and
+  Deployments, StatefulSets and DaemonSets with their images. An arrow goes
+  from an ingress to the service of each path, and from a service to each
+  workload its selector picks. Jobs and pods of no workload are not drawn.
+  Kinds the account may not list are named in a toast.
+- **Nothing else is read.** A value in `environment`, `command`, a label or a
+  secret is never drawn. What `compose config` prints holds such values: it is
+  parsed in memory and dropped, never logged or stored.
+- A box takes its look from its image: databases, stores, queues, proxies.
+  Those that need others stand above the ones they need.
+- At most 200 boxes; how many were left out is said.

@@ -4064,6 +4064,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "serde_norway",
  "svg2pdf",
 ]
 
@@ -10106,6 +10107,7 @@ dependencies = [
  "egui",
  "hs-container",
  "hs-core",
+ "hs-diagram",
  "hs-ui",
  "parking_lot",
  "serde",

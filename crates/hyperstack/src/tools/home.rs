@@ -537,7 +537,7 @@ fn guide(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub) {
             .wrap(),
     );
     ui.add_space(hs_ui::form::ROW_GAP);
-    let cards: [(&str, &str, &str, HomeRequest); 6] = [
+    let cards: [(&str, &str, &str, HomeRequest); 7] = [
         (
             ph::GEAR_SIX,
             "home-guide-settings",
@@ -555,6 +555,12 @@ fn guide(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub) {
             "home-guide-db",
             "home-guide-db-hint",
             HomeRequest::NewConnection,
+        ),
+        (
+            ph::DOWNLOAD_SIMPLE,
+            "home-guide-dbeaver",
+            "home-guide-dbeaver-hint",
+            HomeRequest::RunAction("guide.dbeaver"),
         ),
         (
             ph::PAPER_PLANE_TILT,

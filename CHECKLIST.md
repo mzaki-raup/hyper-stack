@@ -1008,5 +1008,5 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: import connections from DBeaver (FEAT-0264) | Pending | |
-| API Client: a deleted request leaves its secrets in the vault (BUG-0231) | Pending | |
+| Shell: import connections from DBeaver (FEAT-0264) | Completed | a made-up file of six connections imported in the app; no password is read |
+| API Client: a deleted request leaves its secrets in the vault (BUG-0231) | In-Progress | fixed with tests; the delete is only in a right-click menu, so it was run as a UI test; the App box waits for a check by hand |

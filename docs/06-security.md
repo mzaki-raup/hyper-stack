@@ -604,3 +604,16 @@ and a browser process without a network each refuse on their own. It
 shares nothing with the Browser activity, runs in private mode in
 `HyperStackData/cache/mail-view`, and starts only from its own button. A
 refused address is not logged, since it may carry a token.
+
+## Addendum (2026-12-31): a deleted item's secrets leave the vault (BUG-0231)
+
+- A vault entry lives as long as something names it. A connection's
+  entries go with the connection (FEAT-0262); since BUG-0231 an API
+  Client request's, folder's or collection's go with it too, once its
+  Undo is over, unless another request, folder or collection of the
+  workspace still names them.
+- A locked vault is never written to and nothing is forgotten: the
+  entries are removed after the vault is unlocked.
+- An imported connection brings no secret: the DBeaver import
+  (FEAT-0264) reads `data-sources.json` only, takes no password from
+  it, and never opens DBeaver's `credentials-config.json`.

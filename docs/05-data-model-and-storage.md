@@ -355,7 +355,7 @@ startup when more than 20 % free.
 | curl command | single request | from clipboard |
 | `~/.ssh/config` | hosts, users, ports, identity files, ProxyJump | watch and offer re-import. **Built (FEAT-0261):** a config the user picks - hosts, users, ports and the first identity file; ProxyJump is counted and left out, the file is not watched |
 | `~/.aws/credentials` + `config` | S3 profiles | secrets go straight to the vault |
-| DBeaver `data-sources.json`, `.pgpass`, `.my.cnf`, DataGrip (partial) | DB connections | passwords are not importable from DBeaver's encrypted store; prompt |
+| DBeaver `data-sources.json`, `.pgpass`, `.my.cnf`, DataGrip (partial) | DB connections | passwords are not importable from DBeaver's encrypted store; prompt. **Built (FEAT-0264):** a `data-sources.json` the user picks - name, folder, engine, host, port, database and the user where the file has one; 4 MiB and 2000 connections at most; no password is read and the credentials file is never opened; a connection of an engine with no driver, or with no name or host, is counted and left out; one whose name is saved already is left alone. `.pgpass`, `.my.cnf` and DataGrip are not built. |
 | Docker contexts, kubeconfig | docker / k8s connections | |
 | `.env` files | environment variables | option to mark keys matching `/(pass|secret|token|key)/i` as secrets |
 

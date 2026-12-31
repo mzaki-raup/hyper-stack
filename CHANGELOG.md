@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: deleting an API Client request, folder or collection left the secrets its Auth had saved in the vault for good. They are deleted once the Undo is over, unless another request, folder or collection still uses them; with the vault locked they are deleted after it is unlocked (BUG-0231).
+- Added: **Import From DBeaver** in Home's first-run guide and the palette: the database connections of a DBeaver `data-sources.json` you pick become database connections, in DBeaver's folders, with engine, host, port, database and user. No password is read; engines without a driver are counted and left out (FEAT-0264).
 
 ## 0.201.0 — 2026-12-31
 

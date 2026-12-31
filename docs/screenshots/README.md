@@ -1409,5 +1409,8 @@ with `magick -colors 256 -depth 8`; every host and name is made up.
 
 `home-guide.png`: Home with Bring Your Work In showing.
 
+`home-dbeaver.png`: the confirmation after a made-up DBeaver
+`data-sources.json` was picked from the guide.
+
 `undo-delete.png`: Settings → Connections just after a host imported from a
 made-up OpenSSH config was deleted.

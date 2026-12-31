@@ -13,6 +13,7 @@
 pub mod chart;
 pub mod compare;
 pub mod complete;
+pub mod dbeaver;
 pub mod ddlgen;
 pub mod designer;
 pub mod driver;

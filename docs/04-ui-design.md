@@ -2038,6 +2038,7 @@ own and whether it signs in. The shell knows no tool's store or driver.
   (a settings bundle), SSH hosts (an OpenSSH config), a database (a new
   connection, where a URL can be pasted), API collections (Postman,
   Insomnia, Bruno, OpenAPI 3), an environment, and AWS profiles for S3.
+  Since FEAT-0264 also the database connections of DBeaver.
 - **When it shows.** Unasked, in a workspace that has no connection, until
   Hide This Guide is clicked; that is remembered
   (`general.guide_hidden`) and it is not shown unasked again. Show the
@@ -2057,6 +2058,17 @@ own and whether it signs in. The shell knows no tool's store or driver.
   over and `Include` is not followed.
 - **A file with no hosts** says so in a toast, as does one whose hosts are
   all saved already.
+- **DBeaver** (FEAT-0264; also Import Database Connections From DBeaver…
+  in the palette): a file dialog for a `data-sources.json`, read off the
+  UI thread, at most 4 MiB and 2000 connections. PostgreSQL, MySQL,
+  MariaDB, SQL Server, ClickHouse, DuckDB, SQLite, Oracle and Db2
+  connections not saved yet by name are counted in a confirmation, and a
+  yes saves each as a database connection in DBeaver's folder. DBeaver
+  keeps passwords encrypted in another file; that file is never opened
+  and no password is imported, which the confirmation says. Connections
+  of other engines are counted there and left out. A file that is not a
+  `data-sources.json`, one with no connection, and one whose connections
+  are all saved each say so in a toast.
 
 ## Addendum (2026-12-31): undo a delete (FEAT-0262)
 

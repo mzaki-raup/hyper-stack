@@ -299,6 +299,9 @@ enum ShellAsk {
     ImportSettings,
     /// The OpenSSH config whose hosts become connections (FEAT-0261).
     ImportSshConfig,
+    /// The DBeaver `data-sources.json` whose connections are imported
+    /// (FEAT-0264).
+    ImportDbeaver,
     /// Where to save the snip; a cancel leaves it on the clipboard.
     Snip(egui::ColorImage),
 }
@@ -315,6 +318,8 @@ enum ShellLanded {
     Settings(Result<Box<hs_core::portable::Bundle>, String>),
     /// An OpenSSH config read: the hosts it names.
     SshHosts(Result<Vec<hs_ssh::openssh::Host>, String>),
+    /// A DBeaver `data-sources.json` read: its database connections.
+    DbConnections(Result<tool_db::dbeaver::Import, String>),
 }
 
 /// Settings export/import waits for the master password first.
@@ -425,6 +430,9 @@ pub struct HyperStackApp {
     /// The hosts read from an OpenSSH config, awaiting the owner's yes
     /// (FEAT-0261).
     ssh_import: Option<Vec<hs_ssh::openssh::Host>>,
+    /// Database connections read from a DBeaver file, waiting for a yes
+    /// (FEAT-0264), with how many the file held that cannot be imported.
+    db_import: Option<(Vec<tool_db::dbeaver::Found>, usize)>,
     /// Home's Recent menu (CR-0067), awaiting a yes: `Some(i)` removes
     /// closed tab `i`, `None` clears Recent.
     confirm_forget_closed: Option<Option<usize>>,
@@ -631,6 +639,7 @@ impl HyperStackApp {
             confirm_remove_connection: None,
             held_connections: Vec::new(),
             ssh_import: None,
+            db_import: None,
             confirm_forget_closed: None,
             last_input: Instant::now(),
             clear_clipboard_at: None,
@@ -1769,6 +1778,13 @@ impl HyperStackApp {
                 self.portable = PortableDialog::Import;
                 self.password.reset();
             }
+            "guide.dbeaver" => {
+                self.file_ask.ask(ShellAsk::ImportDbeaver, || {
+                    hs_core::file_dialog::Dialog::new()
+                        .add_filter("data-sources.json", &["json"])
+                        .pick_file()
+                });
+            }
             "guide.ssh" => {
                 self.file_ask.ask(ShellAsk::ImportSshConfig, || {
                     // Where such a file usually is; the folder is only
@@ -2309,6 +2325,11 @@ impl HyperStackApp {
                         "cmd-import-ssh",
                         hs_ui::icons::ph::DOWNLOAD_SIMPLE,
                     ),
+                    (
+                        "guide.dbeaver",
+                        "cmd-import-dbeaver",
+                        hs_ui::icons::ph::DOWNLOAD_SIMPLE,
+                    ),
                 ];
                 for (id, key, glyph) in shell {
                     items.push(PaletteItem {
@@ -2572,6 +2593,53 @@ impl HyperStackApp {
             self.toasts.push(
                 ToastLevel::Success,
                 s.i18n.t_args("ssh-imported", &[("n", &done.to_string())]),
+            );
+        }
+        if let Some(e) = failed {
+            self.toasts.push(ToastLevel::Error, e);
+        }
+    }
+
+    /// The connections of a DBeaver file, read on the pool: those not
+    /// saved yet wait for a yes (FEAT-0264).
+    fn db_connections_read(&mut self, read: tool_db::dbeaver::Import) {
+        let s = self.services.clone();
+        if read.connections.is_empty() {
+            let key = match read.skipped {
+                0 => "db-import-none",
+                _ => "db-import-none-known",
+            };
+            self.toasts.push(ToastLevel::Info, s.t(key));
+            return;
+        }
+        let fresh = new_db_connections(&s.connections.read(), read.connections);
+        if fresh.is_empty() {
+            self.toasts
+                .push(ToastLevel::Info, s.t("db-import-all-there"));
+        } else {
+            self.db_import = Some((fresh, read.skipped));
+        }
+    }
+
+    /// The yes: each becomes a database connection, without a password.
+    fn import_db_connections(&mut self, found: Vec<tool_db::dbeaver::Found>) {
+        let s = self.services.clone();
+        let mut done = 0usize;
+        let mut failed = None;
+        {
+            let mut connections = s.connections.write();
+            for f in new_db_connections(&connections, found) {
+                match connections.upsert(db_profile(&f)) {
+                    Ok(()) => done += 1,
+                    Err(e) => failed = Some(e.to_string()),
+                }
+            }
+        }
+        if done > 0 {
+            s.events.publish(Event::ConnectionsChanged);
+            self.toasts.push(
+                ToastLevel::Success,
+                s.i18n.t_args("db-imported", &[("n", &done.to_string())]),
             );
         }
         if let Some(e) = failed {
@@ -5043,6 +5111,22 @@ impl HyperStackApp {
                     })
                 }));
             }
+            ShellAsk::ImportDbeaver => {
+                let too_big = self.services.t("db-import-too-big");
+                let not_one = self.services.t("db-import-not-one");
+                self.file_work.push(rt.offload(move || {
+                    let size = std::fs::metadata(&path).map(|m| m.len());
+                    ShellLanded::DbConnections(match size {
+                        Ok(n) if n > tool_db::dbeaver::MAX_BYTES => Err(too_big),
+                        Ok(_) => std::fs::read_to_string(&path)
+                            .map_err(|e| e.to_string())
+                            // What the parser says of a wrong file names
+                            // JSON; the toast says what was expected.
+                            .and_then(|text| tool_db::dbeaver::parse(&text).map_err(|_| not_one)),
+                        Err(e) => Err(e.to_string()),
+                    })
+                }));
+            }
             ShellAsk::ImportSettings => {
                 self.file_work.push(rt.offload(move || {
                     ShellLanded::Settings(
@@ -5104,8 +5188,10 @@ impl HyperStackApp {
                 ShellLanded::Written(Err(e))
                 | ShellLanded::Environment(Err(e))
                 | ShellLanded::SshHosts(Err(e))
+                | ShellLanded::DbConnections(Err(e))
                 | ShellLanded::Settings(Err(e)) => self.toasts.push(ToastLevel::Error, e),
                 ShellLanded::SshHosts(Ok(hosts)) => self.ssh_hosts_read(hosts),
+                ShellLanded::DbConnections(Ok(read)) => self.db_connections_read(read),
                 ShellLanded::Environment(Ok((name, imported))) => {
                     self.apply_imported_environment(name, imported)
                 }
@@ -6319,6 +6405,36 @@ impl eframe::App for HyperStackApp {
                 DialogResult::Open => {}
             }
         }
+        if let Some((found, skipped)) = self.db_import.clone() {
+            let s = self.services.clone();
+            let mut body = s
+                .i18n
+                .t_args("db-import-confirm", &[("n", &found.len().to_string())]);
+            if skipped > 0 {
+                body.push(' ');
+                body.push_str(
+                    &s.i18n
+                        .t_args("db-import-skipped", &[("n", &skipped.to_string())]),
+                );
+            }
+            match dialog::confirm(
+                ctx,
+                &self.theme,
+                "db-import",
+                &s.t("db-import-title"),
+                &body,
+                &s.t("ssh-import-ok"),
+                &s.t("cancel"),
+                false,
+            ) {
+                DialogResult::Ok => {
+                    self.db_import = None;
+                    self.import_db_connections(found);
+                }
+                DialogResult::Cancel => self.db_import = None,
+                DialogResult::Open => {}
+            }
+        }
         let confirm_project = self.confirm_remove_project.clone();
         if let Some((id, name)) = confirm_project {
             let s = self.services.clone();
@@ -7268,6 +7384,37 @@ fn ssh_profile(host: &hs_ssh::openssh::Host) -> hs_core::connections::Connection
     profile
 }
 
+/// The DBeaver connections not saved yet: one whose name's slug a
+/// database connection (or an earlier one of the file) already has is
+/// left out, as for SSH hosts.
+fn new_db_connections(
+    connections: &hs_core::connections::Connections,
+    found: Vec<tool_db::dbeaver::Found>,
+) -> Vec<tool_db::dbeaver::Found> {
+    let mut taken: std::collections::HashSet<String> = connections
+        .all()
+        .iter()
+        .filter(|c| c.kind == "db")
+        .map(|c| hs_core::storage::slug(&c.name))
+        .collect();
+    found
+        .into_iter()
+        .filter(|f| taken.insert(hs_core::storage::slug(&f.name)))
+        .collect()
+}
+
+/// An imported DBeaver connection as a profile, in DBeaver's folder.
+fn db_profile(found: &tool_db::dbeaver::Found) -> hs_core::connections::ConnectionProfile {
+    let mut profile = hs_core::connections::ConnectionProfile {
+        name: found.name.clone(),
+        kind: "db".into(),
+        folder: found.folder.clone(),
+        ..Default::default()
+    };
+    found.fields.write_into(&mut profile.fields);
+    profile
+}
+
 #[cfg(test)]
 mod guide_tests {
     use std::sync::Arc;
@@ -7346,6 +7493,44 @@ mod guide_tests {
         let fresh = new_ssh_hosts(&conns, twins);
         assert_eq!(fresh.len(), 1);
         assert_eq!(fresh[0].alias, "app.1");
+    }
+
+    /// FEAT-0264: a DBeaver connection becomes a database connection in
+    /// its folder, without a password; one already saved is left alone,
+    /// and so is a second of the same name in the file.
+    #[test]
+    fn a_dbeaver_connection_already_saved_is_left_alone() {
+        use super::{db_profile, new_db_connections};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        let file = r#"{"connections": {
+          "a": {"provider": "postgresql", "driver": "postgres-jdbc", "name": "Shop", "folder": "Dev",
+                "configuration": {"host": "db.example.com", "port": "5433", "database": "shop", "user": "app"}},
+          "b": {"provider": "mysql", "driver": "mysql8", "name": "Blog",
+                "configuration": {"host": "localhost", "database": "blog"}},
+          "c": {"provider": "mysql", "driver": "mysql8", "name": "blog",
+                "configuration": {"host": "other", "database": "blog"}}
+        }}"#;
+        let read = tool_db::dbeaver::parse(file).unwrap();
+        let fresh = new_db_connections(&s.connections.read(), read.connections.clone());
+        assert_eq!(fresh.len(), 2, "two of one name write one file");
+        for f in &fresh {
+            s.connections.write().upsert(db_profile(f)).unwrap();
+        }
+        let saved = s.connections.read().all().to_vec();
+        let shop = saved.iter().find(|c| c.name == "Shop").unwrap();
+        assert_eq!((shop.kind.as_str(), shop.folder.as_str()), ("db", "Dev"));
+        let fields = tool_db::profile::DbFields::from_table(&shop.fields);
+        assert_eq!(fields.host, "db.example.com");
+        assert_eq!((fields.port, fields.user.as_str()), (5433, "app"));
+        assert_eq!(fields.password, "");
+        assert!(shop.secret_refs().is_empty());
+
+        // The same file again: nothing is new.
+        assert!(new_db_connections(&s.connections.read(), read.connections).is_empty());
     }
 }
 

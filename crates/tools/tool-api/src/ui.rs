@@ -1521,6 +1521,21 @@ pub(crate) fn undo_delete(t: &mut ApiTool, token: &str, cx: &mut ToolContext) {
     }
 }
 
+/// Keep `held` for its Undo, and when that is over delete the secrets
+/// it leaves behind (BUG-0231), off the UI thread.
+fn hold(t: &ApiTool, cx: &ToolContext, held: crate::undo::Held) {
+    let home = crate::undo::Home {
+        dir: t.collections_dir(),
+        vault: cx.services.secrets.clone(),
+    };
+    crate::undo::hold(held, home);
+    let runtime = cx.services.runtime.clone();
+    cx.services.runtime.spawn(async move {
+        tokio::time::sleep(crate::undo::HELD_FOR + std::time::Duration::from_secs(1)).await;
+        let _ = runtime.spawn_blocking(crate::undo::settle).await;
+    });
+}
+
 /// The confirmed Delete: a request or folder (`Some(id)`) or the whole
 /// collection (`None`).
 fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext) {
@@ -1540,12 +1555,16 @@ fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext
                 && let Some((parent, index, item)) = removed
             {
                 told_deleted(cx, item.name(), id);
-                crate::undo::hold(crate::undo::Held::Item {
-                    collection: c.to_string(),
-                    parent,
-                    index,
-                    item,
-                });
+                hold(
+                    t,
+                    cx,
+                    crate::undo::Held::Item {
+                        collection: c.to_string(),
+                        parent,
+                        index,
+                        item,
+                    },
+                );
             }
             // The tabs of the request, or of every request in the folder,
             // go with it (BUG-0139).
@@ -1573,7 +1592,8 @@ fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext
             Collection::forget_kept(&t.collections_dir());
             if removed && let Some(col) = t.collections.iter().find(|x| x.id == c) {
                 told_deleted(cx, &col.name, c);
-                crate::undo::hold(crate::undo::Held::Collection(col.clone()));
+                let held = crate::undo::Held::Collection(col.clone());
+                hold(t, cx, held);
             }
             t.collections.retain(|x| x.id != c);
             if t.state_collection().as_deref() == Some(c) {

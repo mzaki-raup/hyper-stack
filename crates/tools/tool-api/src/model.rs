@@ -195,6 +195,13 @@ impl Auth {
         self
     }
 
+    /// The vault entries this names, whatever the kind (BUG-0231).
+    pub fn vault_refs(&self) -> Vec<String> {
+        let mut own = self.clone();
+        let refs = own.secrets_mut().into_iter().filter(|v| is_vault_ref(v));
+        refs.map(std::mem::take).collect()
+    }
+
     /// Move each typed secret into the vault and keep its reference.
     /// `made` holds the entries of this save, so one token used by many
     /// requests is one entry.
@@ -514,6 +521,18 @@ impl Item {
         }
     }
 
+    /// The vault entries this item and everything in it name (BUG-0231).
+    pub fn vault_refs(&self) -> Vec<String> {
+        match self {
+            Item::Request(r) => r.auth.vault_refs(),
+            Item::Folder(f) => {
+                let mut out = f.auth.vault_refs();
+                out.extend(f.items.iter().flat_map(Item::vault_refs));
+                out
+            }
+        }
+    }
+
     /// The ids of every request this item is or holds, so deleting a
     /// folder can close each of its requests' tabs (BUG-0139).
     pub fn request_ids(&self) -> Vec<String> {
@@ -777,6 +796,13 @@ impl Collection {
         let mut out = Vec::new();
         self.clone()
             .each_auth(&mut |_, a| out.extend(a.typed_secrets()));
+        out
+    }
+
+    /// The vault entries anything in the collection names (BUG-0231).
+    pub fn vault_refs(&self) -> Vec<String> {
+        let mut out = self.auth.vault_refs();
+        out.extend(self.items.iter().flat_map(Item::vault_refs));
         out
     }
 

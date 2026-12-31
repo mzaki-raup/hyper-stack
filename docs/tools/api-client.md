@@ -1133,3 +1133,19 @@ curl: variables filled in, cookies left to the program.
 - A body over 65,535 bytes does not compile in Java, whose string
   constants end there.
 - `api.copy_code` (Ctrl+Alt+Shift+Q) repeats the language used last.
+
+## Addendum (2026-12-31): a deleted request takes its secrets with it (BUG-0231)
+
+- Deleting a request, a folder or a collection used to remove it from its
+  file and leave the vault entries its Auth had saved, for good.
+- While the delete can be undone (FEAT-0262) the entries stay: Undo puts
+  back an item whose references still resolve.
+- When the Undo is over, each entry the deleted item named is deleted
+  from the vault, unless a request, folder or collection of the
+  workspace still names it (a duplicated request shares its original's
+  entry) or another deleted item that can still be undone does.
+- With the vault locked nothing is deleted then; it is done after the
+  next delete once the vault is unlocked. Leaving the app inside the
+  Undo time, or with the vault still locked, leaves the entries.
+- It is done off the UI thread. Changing or clearing an Auth field still
+  leaves its old entry in the vault; that is not part of this fix.

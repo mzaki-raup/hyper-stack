@@ -145,6 +145,70 @@ fn a_deleted_collection_comes_back_from_its_toast() {
     assert_eq!(Collection::load_all(&dir).len(), 1);
 }
 
+/// BUG-0231, as it is used: the collection is deleted from its menu, the
+/// Undo is left alone, and the token its request had saved leaves the
+/// vault on its own. It waits out the real Undo time.
+#[test]
+fn a_collection_that_stays_deleted_takes_its_token_out_of_the_vault() {
+    use hs_core::secrets::SecretRef;
+    use secrecy::SecretString;
+    use tool_api::model::Auth;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    s.secrets
+        .initialize(&SecretString::from("pw".to_string()))
+        .unwrap();
+    let token = s
+        .secrets
+        .create(
+            "API: List Orders",
+            &SecretString::from("zq7-token".to_string()),
+        )
+        .unwrap()
+        .to_string_ref();
+    let c = Collection {
+        name: "Shop".into(),
+        items: vec![Item::Request(Request {
+            id: "r1".into(),
+            name: "List Orders".into(),
+            auth: Auth {
+                token: token.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })],
+        ..Default::default()
+    };
+    let dir = s.workspace.read().root().join("api").join("collections");
+    c.save(&dir).unwrap();
+
+    let mut h = open(s, tool_api::ApiFactory.create(s, None));
+    h.get_by_label("Shop").click_secondary();
+    steps(&mut h);
+    h.get_by_label_contains(&s.t("api-delete-collection"))
+        .click();
+    steps(&mut h);
+    h.state_mut().sidebar = false;
+    steps(&mut h);
+    h.get_by_label(&s.t("api-delete")).click();
+    steps(&mut h);
+    assert!(Collection::load_all(&dir).is_empty(), "the delete is real");
+    let held = || s.secrets.get(&SecretRef::parse(&token).unwrap()).is_ok();
+    assert!(held(), "kept while Undo is offered");
+
+    let start = Instant::now();
+    while held() {
+        assert!(
+            start.elapsed() < Duration::from_secs(40),
+            "the token is still in the vault"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 #[test]
 fn a_deleted_note_comes_back_from_its_toast() {
     let tmp = tempfile::tempdir().unwrap();

@@ -11,11 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Added: **Row Density** in Settings → Appearance, Comfortable or Compact, for every table, tree and list row; Toggle Row Density in the palette (Ctrl+Alt+Q). The shared row heights are now functions in `hs_ui` (`table::row_height()`, `table::header_height()`, `tree::row()`, `form::list_row_height()`) in place of constants (FEAT-0260).
-- Added: Home's first-run guide, **Bring Your Work In**: one card for each importer there is (settings, SSH hosts, a database by URL, API collections, an environment, AWS profiles), shown for a workspace with no connection until hidden, and from the palette at any time. It reads nothing until a card's importer is used (FEAT-0261).
-- Added: **Import SSH Hosts** from an OpenSSH config file you pick: host name, user, port and identity file become SSH connections; hosts already saved are left alone, no password is imported, ProxyJump is counted and left out (FEAT-0261).
-- Added: **Undo** on the toast after a connection, a Scratchpad note or an API Client request, folder or collection is deleted, for eight seconds; Undo Last Delete in the palette (Ctrl+Alt+Z). The item returns to its place. A removed connection's secrets stay in the vault until the toast is gone and are deleted then; if the vault locked meanwhile, the connection is put back instead (FEAT-0262).
-- Changed: the delete confirmations for those items say Undo is offered, in place of "This cannot be undone" (FEAT-0262).
+- (nothing yet)
+
+## 0.201.0 — 2026-12-31
+
+### Added
+
+- A first-run guide, SSH config import, and undo a delete (77525ca6)
+- Row density, Comfortable or Compact (02a3590d)
 
 ## 0.200.0 — 2026-12-31
 

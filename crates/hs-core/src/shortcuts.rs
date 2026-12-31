@@ -352,6 +352,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("nosql/nosql.new_view", "Ctrl+Alt+Shift+W"),
     ("nosql/nosql.replication", "Ctrl+Alt+Y"),
     ("nosql/nosql.new_replication", "Ctrl+Alt+Shift+Y"),
+    ("browser/browser.requests", "Ctrl+Alt+R"),
     ("tracker/tracker.start", "Ctrl+Alt+S"),
     ("git/git.bisect", "Ctrl+Alt+B"),
     ("git/git.bisect_good", "Ctrl+Alt+G"),

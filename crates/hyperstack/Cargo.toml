@@ -88,3 +88,6 @@ winresource = "0.1"
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.57", default-features = false, features = ["devtools"] }
 raw-window-handle = "0.6"
+# The web view's own interface, of the version wry has: the requests a page
+# makes (FEAT-0257).
+webview2-com = "0.39"

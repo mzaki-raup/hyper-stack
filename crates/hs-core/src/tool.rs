@@ -70,6 +70,20 @@ pub struct CommandDescriptor {
 /// diagram it built without depending on `tool-graphics`.
 pub const GRAPHICS_MIME: &str = "application/x-hyperstack-graphics";
 
+/// The `mime` of an [`OpenRequest::Text`] whose body is an [`HttpRequest`]
+/// as JSON: a request a page made, for the API client (FEAT-0257).
+pub const HTTP_REQUEST_MIME: &str = "application/x-hyperstack-http-request";
+
+/// An HTTP request as it was sent. No `Debug`: its headers can hold a token.
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+}
+
 /// A request to open something in a tool (cross-tool integration).
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpenRequest {

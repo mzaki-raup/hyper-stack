@@ -701,6 +701,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+Shift+F10 | run the test at the cursor; Ctrl+Alt+Shift+T the file's, Ctrl+Shift+F9 the last ones again, Alt+4 the Tests panel (Editor) |
 | Ctrl+Alt+B | bisect; then Ctrl+Alt+G good, Ctrl+Alt+N bad, Ctrl+Alt+K skip, Ctrl+Alt+Shift+B stop (Git) |
 | Ctrl+Alt+S | start work on the issue (Tracker) |
+| Ctrl+Alt+R | the requests the page makes (Browser) |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |

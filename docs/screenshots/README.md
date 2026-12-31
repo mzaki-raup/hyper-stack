@@ -1392,3 +1392,6 @@ with `magick -colors 256 -depth 8`; every project and name is made up.
 `git-bisect.png`: a repository of a dozen made-up commits, the first try.
 
 `tracker-start-work.png`: issues of a test Forgejo.
+
+`browser-requests.png`: a made-up page on the loopback address, sending to
+httpbin.

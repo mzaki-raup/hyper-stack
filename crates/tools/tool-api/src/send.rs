@@ -103,7 +103,7 @@ pub fn split_url(url: &str) -> (String, String, String, Vec<(String, String)>) {
     )
 }
 
-fn urldecode(s: &str) -> String {
+pub(crate) fn urldecode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

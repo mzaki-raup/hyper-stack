@@ -14,6 +14,7 @@ mod compare_tab;
 pub mod cookies;
 mod cookies_tab;
 pub mod env_export;
+pub mod from_page;
 mod gql_tab;
 pub mod graphql;
 pub mod grpc;
@@ -46,8 +47,9 @@ use std::sync::Arc;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, CommandDescriptor, DragItem, OpenRequest, Printable, SavedItem, SavedReader, Speakable,
-    ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, CommandDescriptor, DragItem, HTTP_REQUEST_MIME, OpenRequest, Printable, SavedItem,
+    SavedReader, Speakable, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor,
+    ToolFactory,
 };
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
@@ -302,6 +304,9 @@ pub struct ApiTool {
     pub(crate) new_collection: Option<String>,
     pub(crate) show_history: bool,
     pub(crate) sent_title: String,
+    /// The request came from a page (FEAT-0257): until it is saved it is
+    /// written nowhere, not in the tab's state and not in History.
+    from_page: bool,
     /// The value of every vault secret the request in flight refers to,
     /// taken when it was sent: History keeps its URL without them
     /// (BUG-0184).
@@ -423,6 +428,7 @@ impl ApiTool {
             new_collection: None,
             show_history: false,
             sent_title: String::new(),
+            from_page: false,
             sent_secrets: Vec::new(),
             copy_pending: None,
             answers: Default::default(),
@@ -578,9 +584,15 @@ impl ApiTool {
         self.collections.first().map(|c| (c.id.clone(), None))
     }
 
+    /// Whether what is edited here may not be written to disk.
+    fn unkept(&self) -> bool {
+        self.from_page && self.state.request_id.is_none()
+    }
+
     pub(crate) fn new_request(&mut self) {
         self.state.collection = None;
         self.state.request_id = None;
+        self.from_page = false;
         self.saved = None;
         self.request = Request::default();
         self.body_view.set_text("", BodyKind::None);
@@ -1444,7 +1456,9 @@ impl ApiTool {
             self.pending = None;
             let changes = outcome.changes.clone();
             self.apply_changes(cx.services, &changes, cx);
-            if let Ok(ex) = &outcome.exchange {
+            if let Ok(ex) = &outcome.exchange
+                && !self.unkept()
+            {
                 let entry = HistoryEntry {
                     at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                     method: self.request.method.clone(),
@@ -2190,6 +2204,26 @@ impl Tool for ApiTool {
                 }
                 false
             }
+            OpenRequest::Text { mime, body } if mime == HTTP_REQUEST_MIME => {
+                let Ok(r) = serde_json::from_str(&body) else {
+                    return false;
+                };
+                let p = from_page::read(r);
+                self.state.mode = TabMode::Request;
+                self.new_request();
+                self.from_page = true;
+                self.request = p.request;
+                self.body_view.set_text(&p.body, self.request.body.kind);
+                let s = cx.services;
+                if p.left_out.is_empty() {
+                    cx.toast(ToastLevel::Info, s.t("api-from-page"));
+                } else {
+                    let names = p.left_out.join(", ");
+                    let text = s.i18n.t_args("api-from-page-less", &[("names", &names)]);
+                    cx.toast(ToastLevel::Info, text);
+                }
+                true
+            }
             OpenRequest::Text { body, .. } => {
                 if let Some((m, u, h, b)) = send::parse_curl(&body) {
                     self.new_request();
@@ -2269,7 +2303,9 @@ impl Tool for ApiTool {
 
     fn save_state(&self) -> serde_json::Value {
         let mut st = self.state.clone();
-        if st.request_id.is_none() {
+        if self.unkept() {
+            st.draft = None;
+        } else if st.request_id.is_none() {
             let mut d = self.request.clone();
             d.body.text = self.body_view.text();
             d.auth = d.auth.without_typed();

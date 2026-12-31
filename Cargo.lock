@@ -4381,6 +4381,7 @@ dependencies = [
  "tool-terminal",
  "tool-tracker",
  "tracing",
+ "webview2-com",
  "windows-sys 0.61.2",
  "winresource",
  "wry",

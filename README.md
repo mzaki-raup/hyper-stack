@@ -973,6 +973,8 @@ Properties toggle that hides the settings column.
 | **Browser** — WebView2 pages in multi-row tabs, with favourites and saved logins in the sidebar: address bar with search fallback, back/forward/reload/home, per-page ad and tracker blocking, JavaScript switch, forced dark rendering, zoom, Inspect, Print; pages restored per workspace; Shift+click a terminal link to open it here (Windows). **Ctrl+T** and **Ctrl+N** open a new page and **Ctrl+Tab** / **Ctrl+Shift+Tab** turn the pages - also while a web page has the keyboard, as do the keys that turn the activities | |
 | ![Favourites](docs/screenshots/browser-favourites.png) | ![Passwords](docs/screenshots/browser-passwords.png) |
 | **Favourites** - a per-workspace tree with folders and a bar under the address bar, Chrome's click rules; the star adds the open page | **Passwords** - per-workspace logins; username, password, passkey and API key live in the vault, and Fill in Password is in the toolbar |
+| ![The requests of a page](docs/screenshots/browser-requests.png) | |
+| **Requests** (Ctrl+Alt+R) - what the page in front asks its servers for, from when the panel is opened: pick one to see its headers and body, and **Open in API Client** makes the same request there, its token in Auth. Kept in memory only, and forgotten when the panel closes | |
 
 ### Settings
 

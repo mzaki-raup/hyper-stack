@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Editor: a Rust or Java test runs from an arrow beside it, alone or with its group, and the Tests panel shows what passed and failed; a click on a failed one goes to its line (FEAT-0254)
 - Git: Bisect finds the commit that broke something, with Good, Bad and Skip at each step; a search begun earlier or on the command line is picked up again (FEAT-0255)
 - Tracker: Start Work on an issue makes a branch named after it, moves its status and opens its project, in one step (FEAT-0256)
+- Browser: Requests lists what the page in front asks its servers for, and opens one in the API client with its method, headers and body; nothing is written to disk (FEAT-0257)
 
 ## 0.199.1 — 2026-12-30
 

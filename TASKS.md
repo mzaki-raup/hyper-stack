@@ -268,17 +268,18 @@ Change Request : CR-0125
 
 ### FEAT-0257 · Browser: send a captured request to the API client
 
-- **State:** Pending · **Spec:** docs/tools/browser.md
+- **State:** Completed · **Spec:** docs/tools/browser.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a request a page made, opened as an API request. Inspect shows the page's elements only, so capturing comes first.
-- [ ] Spec first
-- [ ] Whether the web view gives the requests on each platform, before anything else
-- [ ] What is kept, and that it is not written to disk
-- [ ] Test: a request with a body and headers becomes the same API request
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a page on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Whether the web view gives the requests on each platform, before anything else
+- [x] What is kept, and that it is not written to disk
+- [x] Test: a request with a body and headers becomes the same API request
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a page on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a page that sends a GET and a POST with a token and a JSON body to httpbin on the bench; the POST opened in the API client and answered 200. Security: neither the token nor the body was in the data folder after (grep, the web view's cache included); a header that names a secret is masked, and in the API client it is the request's Auth; no debugging port is opened. Speed: nothing is reported while the panel is closed or the page not in front; 500 requests and 32 MB at most. Windows only, as the page area is.
 
 ### FEAT-0258 · Devtools: chains
 

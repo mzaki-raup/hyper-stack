@@ -152,6 +152,19 @@ pub fn checkout(root: &Path, branch: &str) -> Result<()> {
     git(root, &["switch", "-q", branch]).map(|_| ())
 }
 
+/// Whether git takes `name` as the name of a branch. A shorthand for
+/// another one (`@{-1}`) is none.
+pub fn valid_branch_name(root: &Path, name: &str) -> Result<()> {
+    let out = git(root, &["check-ref-format", "--branch", name])?;
+    if String::from_utf8_lossy(&out).trim() == name {
+        return Ok(());
+    }
+    Err(crate::GitError::Failed {
+        command: "check-ref-format".into(),
+        message: format!("{name} is not a branch name"),
+    })
+}
+
 /// Create `name` at HEAD (or at `from`) and switch to it.
 pub fn create_branch(root: &Path, name: &str, from: Option<&str>) -> Result<()> {
     let mut args = vec!["switch", "-q", "-c", name];

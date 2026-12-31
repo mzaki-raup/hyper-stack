@@ -85,6 +85,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
         compare: Default::default(),
         runbook: Default::default(),
         timeline: Default::default(),
+        branches: Default::default(),
         paths,
         settings: Arc::new(RwLock::new(settings)),
         runtime,
@@ -141,6 +142,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
     timeline.register(Arc::new(tool_git::timeline::Commits));
     timeline.register(Arc::new(tool_containers::timeline::Events));
     timeline.register(Arc::new(hs_core::timeline::AuditLog));
+    services.branches.register(Arc::new(tool_git::start::Local));
     services.runbook.register(Arc::new(tool_db::runbook::Sql));
     services
         .runbook

@@ -5,6 +5,7 @@
 //! them by category and a tab can switch between them.
 
 pub mod base64_tool;
+pub mod chain;
 mod convert;
 mod cron;
 pub mod crypto;
@@ -75,11 +76,13 @@ pub enum Utility {
     Format,
     Qr,
     Delimited,
+    // ---- 2026-12-31 (FEAT-0258) ----
+    Chain,
 }
 
 impl Utility {
     /// (utility, category key, title key, icon), in sidebar order.
-    pub const ALL: [(Utility, &'static str, &'static str, &'static str); 22] = [
+    pub const ALL: [(Utility, &'static str, &'static str, &'static str); 23] = [
         (Utility::Base64, "dt-cat-encoding", "dt-base64", ph::BINARY),
         (Utility::Url, "dt-cat-encoding", "dt-url", ph::LINK_SIMPLE),
         (
@@ -128,6 +131,7 @@ impl Utility {
         (Utility::Regex, "dt-cat-text", "dt-regex", ph::ASTERISK),
         (Utility::Diff, "dt-cat-text", "dt-diff", ph::GIT_DIFF),
         (Utility::Delimited, "dt-cat-text", "dt-delimited", ph::TABLE),
+        (Utility::Chain, "dt-cat-text", "dt-chain", ph::LINK),
         (Utility::Net, "dt-cat-network", "dt-net", ph::GLOBE_SIMPLE),
         (Utility::Ports, "dt-cat-network", "dt-ports", ph::PLUGS),
         (
@@ -167,6 +171,7 @@ impl Utility {
             Utility::Format => "format",
             Utility::Qr => "qr",
             Utility::Delimited => "delimited",
+            Utility::Chain => "chain",
         }
     }
     pub fn by_key(key: &str) -> Option<Utility> {
@@ -199,6 +204,8 @@ pub struct DevtoolsFactory;
 
 /// The address of a snippet: this, and its name.
 const SNIPPET_URI: &str = "devtools://snippets/";
+/// And of a saved chain.
+const CHAIN_URI: &str = "devtools://chain/";
 
 /// The utility a `devtools://` address names.
 fn utility_of(uri: &str) -> Option<Utility> {
@@ -256,13 +263,26 @@ impl ToolFactory for DevtoolsFactory {
             format: part(&restore, "format"),
             qr: part(&restore, "qr"),
             delimited: part(&restore, "delimited"),
+            chain: part(&restore, "chain"),
         })
     }
-    /// The snippets, by name: a name is given to one only.
+    /// The snippets and the chains, by name: a name is given to one only.
     fn saved_items(&self, s: &Services) -> Option<SavedReader> {
         let root = s.workspace.read().root().to_path_buf();
         let kind = s.t("dt-snippets");
+        let chain = s.t("dt-chain");
         Some(Box::new(move || {
+            let chains = chain::load(&root).unwrap_or_default();
+            let chains = chains.into_iter().map(|c| {
+                let uri = format!("{CHAIN_URI}{}", c.name);
+                SavedItem {
+                    title: c.name,
+                    subtitle: chain.clone(),
+                    icon: ph::LINK,
+                    like: "chain.txt",
+                    request: OpenRequest::File { uri, line: None },
+                }
+            });
             snippets::load(&root)
                 .into_iter()
                 .map(|sn| {
@@ -279,6 +299,7 @@ impl ToolFactory for DevtoolsFactory {
                         request: OpenRequest::File { uri, line: None },
                     }
                 })
+                .chain(chains)
                 .collect()
         }))
     }
@@ -311,6 +332,7 @@ pub struct DevtoolsTool {
     format: format_tool::State,
     qr: qr::State,
     delimited: delimited::State,
+    chain: chain::State,
 }
 
 impl DevtoolsTool {
@@ -625,6 +647,7 @@ impl Tool for DevtoolsTool {
                             Utility::Format => format_tool::ui(&mut self.format, ui, s, &theme),
                             Utility::Qr => qr::ui(&mut self.qr, ui, s, &theme),
                             Utility::Delimited => delimited::ui(&mut self.delimited, ui, s, &theme),
+                            Utility::Chain => chain::ui(&mut self.chain, ui, s, &theme),
                         }
                     });
             });
@@ -697,6 +720,9 @@ impl Tool for DevtoolsTool {
                     if let Some(name) = uri.strip_prefix(SNIPPET_URI) {
                         self.snippets.show(name);
                     }
+                    if let Some(name) = uri.strip_prefix(CHAIN_URI) {
+                        self.chain.show(name);
+                    }
                     true
                 }
                 None => false,
@@ -747,6 +773,7 @@ impl Tool for DevtoolsTool {
                     // Pasted text is what a text code carries.
                     Utility::Qr => self.qr.set_text(body),
                     Utility::Delimited => self.delimited.input = body,
+                    Utility::Chain => self.chain.input = body,
                 }
                 true
             }
@@ -791,6 +818,7 @@ impl Tool for DevtoolsTool {
             "format": self.format,
             "qr": self.qr.for_save(),
             "delimited": self.delimited,
+            "chain": self.chain,
         })
     }
 }
@@ -822,6 +850,7 @@ fn picture_spec(u: Utility) -> (Option<&'static str>, u32) {
         Utility::Format => (Some("prettier"), 0x56b3b4),
         Utility::Qr => (None, 0xb45309),
         Utility::Delimited => (Some("table"), 0x16a34a),
+        Utility::Chain => (None, 0x0891b2),
     }
 }
 

@@ -26,6 +26,8 @@ use crate::driver::{self, Detail, Edit, NewItem, Page, PageRef};
 use crate::profile::{ProfileError, TrackerFields, wants_repo};
 use crate::runner::{self, Cmd, Shared, Status};
 
+mod start;
+
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "tracker",
     title_key: "tool-tracker",
@@ -77,6 +79,8 @@ pub struct State {
     /// The search builder's picks, and whether it is open (FEAT-0124).
     pub picks: crate::driver::Picks,
     pub builder: bool,
+    /// The repository work was last started in (FEAT-0256).
+    pub work_root: Option<std::path::PathBuf>,
 }
 
 /// What the right pane shows.
@@ -87,6 +91,7 @@ enum Pane {
     Status,
     Edit,
     New,
+    Start,
 }
 
 /// The Edit form: what the item had, and what the user has made of it.
@@ -224,6 +229,9 @@ pub struct TrackerTool {
     projects_asked: bool,
     /// The open ticket's sub-tickets table (FEAT-0123).
     children_table: TableState,
+    /// Start Work's form, and its branch on the way (FEAT-0256).
+    start: start::StartDraft,
+    start_slot: start::StartSlot,
 }
 
 impl Drop for TrackerTool {
@@ -359,6 +367,8 @@ impl TrackerTool {
             project_filter: String::new(),
             projects_asked: false,
             children_table: TableState::default(),
+            start: Default::default(),
+            start_slot: Default::default(),
         }
     }
 
@@ -970,6 +980,11 @@ impl Tool for TrackerTool {
                 "Tracker: Change Status…",
                 Some("tracker.transition"),
             ),
+            c(
+                "tracker.start",
+                "Tracker: Start Work…",
+                Some("tracker.start"),
+            ),
             c("tracker.edit", "Tracker: Edit…", None),
             c("tracker.comment", "Tracker: Comment…", None),
             c("tracker.browser", "Tracker: Open in Browser", None),
@@ -1010,6 +1025,10 @@ impl Tool for TrackerTool {
             }
             "tracker.transition" => {
                 self.open_status(cx);
+                true
+            }
+            "tracker.start" => {
+                self.open_start(cx);
                 true
             }
             "tracker.edit" => {
@@ -1261,6 +1280,19 @@ impl Tool for TrackerTool {
                     .clicked()
                 {
                     self.open_status(cx);
+                }
+                if hs_ui::toolbar::btn_enabled(
+                    ui,
+                    &theme,
+                    ready && has_item,
+                    ph::GIT_BRANCH,
+                    &s.t("tracker-start"),
+                )
+                .tip(s.t("tracker-start-tip"))
+                .tip_disabled(s.t("tracker-select-first"))
+                .clicked()
+                {
+                    self.open_start(cx);
                 }
                 if caps.edit
                     && hs_ui::toolbar::btn_enabled(
@@ -1533,6 +1565,7 @@ impl TrackerTool {
                 self.select(k);
             }
         }
+        self.poll_start(cx);
         // A new item, once created, is the one selected.
         if let Some(key) = self.shared.lock().created.take() {
             self.state.item = Some(key.clone());
@@ -1592,6 +1625,7 @@ impl TrackerTool {
                         Pane::Status => self.status_pane(ui, &theme, cx),
                         Pane::Edit => self.edit_pane(ui, &theme, cx),
                         Pane::New => self.new_pane(ui, &theme, cx),
+                        Pane::Start => self.start_pane(ui, &theme, cx),
                     }
                 }
             });

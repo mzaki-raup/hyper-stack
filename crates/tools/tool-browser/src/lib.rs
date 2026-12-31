@@ -11,6 +11,7 @@
 //! active page should show and what it wants done; the host positions the
 //! native view there and reports titles, URLs and blocked navigations back.
 
+pub mod capture;
 mod favbar;
 pub mod side;
 pub mod store;
@@ -60,6 +61,8 @@ pub struct PageDesire {
     pub zoom: f64,
     /// Dock the inspector under this page rather than opening a window.
     pub devtools: bool,
+    /// Report the requests this page makes, while it shows (FEAT-0257).
+    pub capture: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,6 +99,9 @@ pub enum HostEvent {
     /// A key the app asked for (`TabDesire::keys`) was pressed while the
     /// page had the keyboard, as `KeyCombo::display` writes it.
     Key(u64, String),
+    /// The page made a request, and the status one was answered with.
+    Request(u64, Box<capture::Captured>),
+    Answered(u64, String, u16),
 }
 
 #[derive(Debug, Default)]
@@ -473,6 +479,7 @@ impl ToolFactory for BrowserFactory {
             side: side::SideState::default(),
             adding_favorite: None,
             filling: None,
+            requests: None,
         })
     }
 }
@@ -522,6 +529,8 @@ pub struct BrowserTool {
     adding_favorite: Option<side::AddFavorite>,
     /// The Fill in Password dialog, while it is open.
     filling: Option<side::Filling>,
+    /// The Requests panel, while it is open.
+    requests: Option<capture::Requests>,
 }
 
 /// Where one origin's favicon has got to.
@@ -746,7 +755,9 @@ impl BrowserTool {
                 | HostEvent::Blocked(id, _)
                 | HostEvent::NewWindow(id, _)
                 | HostEvent::Error(id, _)
-                | HostEvent::Key(id, _) => *id,
+                | HostEvent::Key(id, _)
+                | HostEvent::Request(id, _)
+                | HostEvent::Answered(id, ..) => *id,
             };
             let Some(p) = self.state.pages.iter_mut().find(|p| p.id == page_id) else {
                 // Another browser tab's page.
@@ -775,6 +786,16 @@ impl BrowserTool {
                         keys.push(combo);
                     }
                 }
+                HostEvent::Request(_, r) => {
+                    if let Some(panel) = &mut self.requests {
+                        panel.add(*r);
+                    }
+                }
+                HostEvent::Answered(_, id, status) => {
+                    if let Some(panel) = &mut self.requests {
+                        panel.answered(&id, status);
+                    }
+                }
                 HostEvent::NewWindow(_, u) => {
                     let (js, ad, dark) = (p.javascript, p.adblock, p.dark);
                     self.state.pages.push(Page {
@@ -793,6 +814,14 @@ impl BrowserTool {
             self.hub.lock().events.extend(reinsert);
         }
         keys
+    }
+
+    /// Closed, the panel's requests are forgotten and none are reported.
+    fn toggle_requests(&mut self) {
+        self.requests = match self.requests {
+            Some(_) => None,
+            None => Some(Default::default()),
+        };
     }
 
     /// A new page at the home address, the address bar ready to type in.
@@ -1062,7 +1091,7 @@ impl Tool for BrowserTool {
                 if ui.button(ph::HOUSE).tip(s.t("browser-home")).clicked() {
                     go = Some(s.settings.read().browser.home_url.clone());
                 }
-                let w = (ui.available_width() - 330.0).max(160.0);
+                let w = (ui.available_width() - 362.0).max(160.0);
                 let resp = ui.add(
                     hs_ui::form::line_edit(&mut self.page_mut().address)
                         .hint_text(s.t("browser-address-hint"))
@@ -1169,6 +1198,12 @@ impl Tool for BrowserTool {
                         p.devtools = !open;
                     }
                 }
+                if hs_ui::form::selectable_label(ui, self.requests.is_some(), ph::BROADCAST)
+                    .tip(s.t("browser-requests-tip"))
+                    .clicked()
+                {
+                    self.toggle_requests();
+                }
                 if ui.button(ph::PRINTER).tip(s.t("browser-print")).clicked() {
                     self.pending.push(Cmd::Print(page_id));
                 }
@@ -1257,6 +1292,9 @@ impl Tool for BrowserTool {
         let full = ui.available_rect_before_wrap();
         let detail_w = if maximized {
             0.0
+        } else if self.requests.is_some() {
+            // Never the whole of a narrow window: the page is what is used.
+            capture::WIDTH.min(full.width() * 0.6)
         } else {
             side::detail_width(self)
         };
@@ -1279,7 +1317,13 @@ impl Tool for BrowserTool {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             child.set_clip_rect(pane.intersect(ui.clip_rect()));
-            side::detail(self, &mut child, cx, &theme);
+            if let Some(panel) = &mut self.requests {
+                if panel.ui(&mut child, cx, &theme) {
+                    self.requests = None;
+                }
+            } else {
+                side::detail(self, &mut child, cx, &theme);
+            }
         }
         egui::Frame::new()
             .fill(if self.page().dark {
@@ -1350,6 +1394,7 @@ impl Tool for BrowserTool {
                 dark: p.dark,
                 zoom: p.zoom,
                 devtools: p.devtools,
+                capture: self.requests.is_some(),
             })
             .collect();
         tab.commands.append(&mut self.pending);
@@ -1359,12 +1404,13 @@ impl Tool for BrowserTool {
         let c = |id: &str, title: &str| CommandDescriptor {
             id: id.into(),
             title: title.into(),
-            shortcut_action: None,
+            shortcut_action: (id == "browser.requests").then(|| id.into()),
         };
         vec![
             c("browser.new_tab", "Browser: New Page"),
             c("browser.reload", "Browser: Reload"),
             c("browser.devtools", "Browser: Developer Tools"),
+            c("browser.requests", "Browser: Show or Hide Requests"),
             c("browser.dark", "Browser: Toggle Forced Dark"),
             c("browser.js", "Browser: Toggle JavaScript"),
             c("browser.adblock", "Browser: Toggle Ad Blocker"),
@@ -1395,6 +1441,7 @@ impl Tool for BrowserTool {
                     _ => self.pending.push(Cmd::DevTools(page)),
                 }
             }
+            "browser.requests" => self.toggle_requests(),
             "browser.dark" => self.page_mut().dark = !self.page().dark,
             "browser.js" => self.page_mut().javascript = !self.page().javascript,
             "browser.adblock" => self.page_mut().adblock = !self.page().adblock,

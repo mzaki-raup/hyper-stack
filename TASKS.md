@@ -204,106 +204,127 @@ Change Request : CR-0125
 
 ---
 
-## v0.38.0 — Planned
+## v0.38.0 — Done 2026-12-31
 
 > Developer tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0253 · Editor: Local History
 
-- **State:** Pending · **Spec:** docs/tools/editor.md
+- **State:** Completed · **Spec:** docs/tools/editor.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** earlier versions of a file without Git, kept on save, compared and restored.
-- [ ] Spec first
-- [ ] Kept under the data folder with a cap by age and size; `.env` and key files left out
-- [ ] Test: a restore is one undo step; the cap; a left-out file is not kept (grep)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a file changed, compared and restored
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Kept under the data folder with a cap by age and size; `.env` and key files left out
+- [x] Test: a restore is one undo step; the cap; a left-out file is not kept (grep)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a file changed, compared and restored
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Rust file changed, saved, compared with each kept version and restored; the file on disk changed only at the next save. Security: a version is a plain copy, so `.env` files, keys, credential files by name, a text with a private key and a text with a value of the vault are not kept (a test greps the folder); a password typed into another file is copied with it, which the spec says. Speed: reading, writing and comparing are off the UI thread; 5 MB a file, 30 days and 200 MB in all.
 
 ### FEAT-0254 · Editor: run one test
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §18
+- **State:** Completed · **Spec:** docs/tools/editor.md §18
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** an icon beside a test, and a tree of what passed and failed.
-- [ ] Spec first
-- [ ] Which languages first: Java and Rust; found from the syntax tree
-- [ ] The result read from the runner's report
-- [ ] Test: tests found in both; a failure leads to its line
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a Maven and a Cargo project
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Which languages first: Java and Rust; found from the syntax tree
+- [x] The result read from the runner's report
+- [x] Test: tests found in both; a failure leads to its line
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a Maven and a Cargo project
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Cargo project (from the gutter, 2 passed and 1 failed, then mended) and a Maven project with JUnit 6 (one test, then its class). Found there and fixed: the panel opened as low as its empty state. Gradle is covered by unit tests only. Security: the command is an argument list, never a shell line; a name comes from the syntax tree; the process ends with its whole tree on Stop. Speed: tests are found again only when the text changed; the run is a job, its output capped at 20,000 lines, and the reports are read off the UI thread.
 
 ### FEAT-0255 · Git: bisect
 
-- **State:** Pending · **Spec:** docs/tools/git-activity.md
+- **State:** Completed · **Spec:** docs/tools/git-activity.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a guided search for the commit that broke something: good, bad, skip, and the answer.
-- [ ] Spec first
-- [ ] Start, mark and stop; a dirty tree is refused; closing the app leaves a bisect that is picked up again
-- [ ] Test: found in a made-up repository; stop goes back to the branch
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the same in the app
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Start, mark and stop; a dirty tree is refused; closing the app leaves a bisect that is picked up again
+- [x] Test: found in a made-up repository; stop goes back to the branch
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the same in the app
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: twelve commits, the bad one found in three tries, with the app closed and opened again in the middle; Stop went back to `main`; a changed file refused the start with its reason. Security: a commit's name is given to Git after a check that it is one, never as an option; nothing is stored. Speed: the state is read from Git's files with each refresh, off the UI thread, and not at all while no search is under way.
 
 ### FEAT-0256 · Tracker: start work on an issue
 
-- **State:** Pending · **Spec:** docs/tools/tracker.md
+- **State:** Completed · **Spec:** docs/tools/tracker.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** from an issue: a branch named after it, its status moved, its project opened.
-- [ ] Spec first
-- [ ] The status moved by the transition the tab already has (`tracker.transition`)
-- [ ] The branch through `Services`, not by a tool depending on Git
-- [ ] Test: the branch name; a refused transition; read-only
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Redmine or Forgejo issues on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The status moved by the transition the tab already has (`tracker.transition`)
+- [x] The branch through `Services`, not by a tool depending on Git
+- [x] Test: the branch name; a refused transition; read-only
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Redmine or Forgejo issues on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Forgejo issue on the bench: the branch made, the issue closed, the project opened, and the issue opened again after. Security: read-only and protected are asked again when the status is sent, after the branch; the branch's name is checked by Git and cannot be an option; the branch is in the audit log. Speed: Git and the server are asked off the UI thread, one step at a time.
 
 ### FEAT-0257 · Browser: send a captured request to the API client
 
-- **State:** Pending · **Spec:** docs/tools/browser.md
+- **State:** Completed · **Spec:** docs/tools/browser.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a request a page made, opened as an API request. Inspect shows the page's elements only, so capturing comes first.
-- [ ] Spec first
-- [ ] Whether the web view gives the requests on each platform, before anything else
-- [ ] What is kept, and that it is not written to disk
-- [ ] Test: a request with a body and headers becomes the same API request
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a page on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Whether the web view gives the requests on each platform, before anything else
+- [x] What is kept, and that it is not written to disk
+- [x] Test: a request with a body and headers becomes the same API request
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a page on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a page that sends a GET and a POST with a token and a JSON body to httpbin on the bench; the POST opened in the API client and answered 200. Security: neither the token nor the body was in the data folder after (grep, the web view's cache included); a header that names a secret is masked, and in the API client it is the request's Auth; no debugging port is opened. Speed: nothing is reported while the panel is closed or the page not in front; 500 requests and 32 MB at most. Windows only, as the page area is.
 
 ### FEAT-0258 · Devtools: chains
 
-- **State:** Pending · **Spec:** docs/tools/devtools.md
+- **State:** Completed · **Spec:** docs/tools/devtools.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** the output of one tool into the next, saved under a name.
-- [ ] Spec first
-- [ ] Which tools take and give text; a step that fails names itself
-- [ ] Test: Base64 to gzip to JSON; a saved chain
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the same in the app
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Which tools take and give text; a step that fails names itself
+- [x] Test: Base64 to gzip to JSON; a saved chain
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the same in the app
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: Base64 to gzip to JSON, a second step of the wrong kind naming itself, and the chain saved and there after a restart, without its input. Security: `chains.toml` holds a name and the steps; the input is in no tab state; a gzip that unpacks without end stops at 64 MB. Speed: run on a worker thread, one run at a time, again only when the input or a step changed.
 
 ### FEAT-0259 · Graphics: a diagram from Compose or a namespace
 
-- **State:** Pending · **Spec:** docs/tools/graphics.md
+- **State:** Completed · **Spec:** docs/tools/graphics.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** an architecture diagram of a Compose file, or of a Kubernetes namespace, to edit after.
-- [ ] Spec first
-- [ ] Compose services, ports, networks and depends_on; workloads, services and ingresses
-- [ ] Passed as an `OpenRequest`: no tool depends on another
-- [ ] Test: a Compose file with networks; a value from its environment is never drawn
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the bench's own Compose file
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Compose services, ports, networks and depends_on; workloads, services and ingresses
+- [x] Passed as an `OpenRequest`: no tool depends on another
+- [x] Test: a Compose file with networks; a value from its environment is never drawn
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the bench's own Compose file
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: the bench's own Compose file, all 54 services (found there and fixed: `compose config` leaves out what is behind a profile, and many boxes stood five to a row), a namespace of a local k3s, and an empty one, which says so. Security: only names, images, ports and links are read into the diagram; a test puts a value in `environment` and looks for it in the document; what `compose config` prints is dropped after. Speed: asked for off the UI thread; 4 MB of YAML and 200 boxes at most, what is left out is said.
+
+### BUG-0230 · Containers: a value from a container's label is run by the shell in WSL
+
+- **State:** Completed · **Spec:** docs/tools/containers.md §2
+- **Branch:** batch/v0.38.0
+- **Source:** the app check of FEAT-0259, 2026-12-31; the owner: "Yes, change them", for the three tests that named the old form
+- **Scope:** `wsl.exe -- docker …` gives the line to the distribution's shell. A `$(…)` in a Compose file's path, which comes from a label an image can set, ran as a command on Up, Pull or Config, and a `*` became file names.
+- [x] Spec first
+- [x] The engine is started with `--exec`, which no shell reads; found the same way
+- [x] Test: a `$(…)` and a `*` reach the engine as they are, on a real distribution; fails before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — an engine in WSL
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
+- **Notes:** App: Docker in WSL: its lists, a Compose project and its diagram. SSH was not affected: its values are quoted. An engine that only a shell profile puts on the `PATH` is no longer found. README: nothing to change, the feature is as it was described. Speed: one process less for each call.
 
 ## v0.37.0 — Done 2026-12-30
 

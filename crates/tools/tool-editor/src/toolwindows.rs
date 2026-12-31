@@ -432,7 +432,7 @@ impl EditorTool {
         let build = self.tw.model.as_ref().map(|m| m.build);
         let material = self.material;
         let mut side_click: Option<Side> = None;
-        // 0 terminal, 1 problems, 2 debug.
+        // 0 terminal, 1 problems, 2 debug, 3 tests.
         let mut panel_click: Option<u8> = None;
         {
             let km = s.shortcuts.read();
@@ -499,7 +499,13 @@ impl EditorTool {
             // Bottom up, so the last drawn is the highest of the group.
             let panels = [
                 (
-                    2u8,
+                    3u8,
+                    ph::TEST_TUBE,
+                    tip(s.t("editor-tests"), "editor.tests"),
+                    self.tests.open,
+                ),
+                (
+                    2,
                     ph::BUG,
                     tip(s.t("editor-debug-panel"), "debug.panel"),
                     self.debug.panel_open,
@@ -523,7 +529,7 @@ impl EditorTool {
                     let item = stripe::Item {
                         glyph,
                         image: None,
-                        colour: hs_ui::palette8::by_index(count + 2 - i),
+                        colour: hs_ui::palette8::by_index(count + 3 - i),
                         tip,
                         selected,
                     };
@@ -544,6 +550,7 @@ impl EditorTool {
                 self.terminal.toggle(s, cwd.as_deref());
             }
             Some(1) => self.lsp.toggle_problems(),
+            Some(3) => self.tests.open = !self.tests.open,
             Some(_) => self.debug.panel_open = !self.debug.panel_open,
             None => {}
         }

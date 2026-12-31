@@ -12,6 +12,7 @@ pub mod model;
 pub mod route;
 pub mod scene;
 pub mod schema;
+pub mod stack;
 pub mod svg;
 pub mod template;
 pub mod text;

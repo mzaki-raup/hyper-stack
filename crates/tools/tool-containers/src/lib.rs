@@ -15,6 +15,7 @@ pub mod cluster;
 pub mod compare;
 pub mod configs;
 pub mod docker;
+pub mod draw;
 pub mod runbook;
 pub mod timeline;
 pub mod why;
@@ -171,6 +172,8 @@ pub struct ContainersTool {
     /// Where a Compose verb leaves what it said and the re-read that
     /// followed it.
     compose_pending: Option<ComposePending>,
+    /// The diagram being made, and the name of what it is of (FEAT-0259).
+    drawing: Option<(String, draw::Pending)>,
     /// What the cluster driver last said, for a `k8s` host.
     cluster: Option<Result<cluster::Inventory, String>>,
     /// Where the cluster worker leaves its answer.
@@ -458,6 +461,7 @@ impl ContainersTool {
             scan: None,
             scan_pending: None,
             compose_pending: None,
+            drawing: None,
             cluster: None,
             cluster_pending: None,
             cluster_selected: None,
@@ -1149,6 +1153,7 @@ impl ContainersTool {
         let s = cx.services.clone();
         let theme = Theme::from_settings(&s.settings.read().appearance);
         self.drain(&s);
+        self.drain_drawing(cx);
         let Some(profile) = self.host(&s) else {
             form::hint(ui, &theme, &s.t("container-host-gone"));
             return;
@@ -1369,6 +1374,8 @@ impl ContainersTool {
                         .color(theme.text_muted),
                 );
             }
+            let one = !self.state.namespace.is_empty();
+            self.draw_button(ui, s, one);
             if before != self.state.namespace {
                 // Narrowing changes every list, so it is a re-read
                 // rather than a filter over what is already here.
@@ -1726,6 +1733,104 @@ impl ContainersTool {
         };
         self.why = of.map(|of| why::Page::open(s, &profile, of, at));
         self.why.is_some()
+    }
+
+    /// Make a diagram of the namespace shown, or of the selected Compose
+    /// project, off the UI thread. False when neither is chosen.
+    fn start_drawing(&mut self, s: &Services) -> bool {
+        let Some(profile) = self.host(s) else {
+            return false;
+        };
+        let fields = ContainerFields::from_table(&profile.fields);
+        let slot = draw::Pending::default();
+        let (out, waker) = (slot.clone(), s.runtime.waker());
+        let name;
+        if hs_core::connections::is_cluster_kind(&profile.kind) {
+            name = self.state.namespace.clone();
+            if name.is_empty() {
+                return false;
+            }
+            let ns = name.clone();
+            s.runtime.spawn(async move {
+                let made = draw::namespace(&fields, &ns).await;
+                *out.lock() = Some(made);
+                waker.request_repaint();
+            });
+        } else {
+            let (Some((docker::Resource::Projects, of)), Some(Ok(inv))) =
+                (&self.selected, &self.inventory)
+            else {
+                return false;
+            };
+            let Some(p) = inv.projects.iter().find(|p| p.name == *of && p.has_files()) else {
+                return false;
+            };
+            name = p.name.clone();
+            let engine = hs_container::Engine::new(&profile.kind, fields);
+            let (of, files) = (name.clone(), p.config_files.clone());
+            s.runtime.spawn_blocking(move || {
+                let made = draw::project(&engine, &of, &files);
+                *out.lock() = Some(made);
+                waker.request_repaint();
+            });
+        }
+        self.drawing = Some((name, slot));
+        true
+    }
+
+    /// Open a finished diagram in Graphics, and say what is not in it.
+    fn drain_drawing(&mut self, cx: &mut ToolContext) {
+        use hs_core::tool::ToastLevel;
+        let made = (self.drawing.as_ref()).and_then(|(_, slot)| slot.lock().take());
+        let Some(made) = made else { return };
+        let name = self.drawing.take().map(|(n, _)| n).unwrap_or_default();
+        let s = cx.services;
+        match made {
+            Err(e) => cx.toast(ToastLevel::Error, e),
+            Ok((drawn, refused)) => {
+                if !refused.is_empty() {
+                    let kinds = refused.join(", ");
+                    let said = s
+                        .i18n
+                        .t_args("container-draw-refused", &[("kinds", &kinds)]);
+                    cx.toast(ToastLevel::Warning, said);
+                }
+                if drawn.doc.nodes.is_empty() {
+                    let said = s.i18n.t_args("container-draw-empty", &[("name", &name)]);
+                    cx.toast(ToastLevel::Info, said);
+                    return;
+                }
+                if drawn.left_out > 0 {
+                    let n = drawn.left_out.to_string();
+                    let said = s.i18n.t_args("container-draw-left-out", &[("n", &n)]);
+                    cx.toast(ToastLevel::Warning, said);
+                }
+                let body = serde_json::json!({ "open_diagram": drawn.doc }).to_string();
+                cx.open(
+                    "graphics",
+                    Some(OpenRequest::Text {
+                        mime: hs_core::tool::GRAPHICS_MIME.into(),
+                        body,
+                    }),
+                );
+            }
+        }
+    }
+
+    /// Draw Diagram, with a spinner in its place while one is made.
+    fn draw_button(&mut self, ui: &mut egui::Ui, s: &Services, on: bool) {
+        if self.drawing.is_some() {
+            ui.spinner();
+            return;
+        }
+        let label = format!("{} {}", ph::TREE_STRUCTURE, s.t("container-draw"));
+        let r = ui
+            .add_enabled(on, egui::Button::new(label))
+            .tip_disabled(s.t("container-draw-pick"))
+            .tip(s.t("container-draw-tip"));
+        if r.clicked() {
+            self.start_drawing(s);
+        }
     }
 
     /// The Port Forward field and button, for a pod.
@@ -3111,6 +3216,9 @@ impl ContainersTool {
                 }
             }
             ui.separator();
+            if p.has_files() && !fresh {
+                self.draw_button(ui, s, true);
+            }
             // The services of a project are containers, and their logs
             // belong in the Logs tool like any other.
             if ui
@@ -3697,6 +3805,11 @@ impl Tool for ContainersTool {
                 title: "Containers: Why Did It Restart".into(),
                 shortcut_action: Some("containers.why".into()),
             },
+            CommandDescriptor {
+                id: "containers.draw".into(),
+                title: "Containers: Draw Diagram".into(),
+                shortcut_action: Some("containers.draw".into()),
+            },
         ]
     }
 
@@ -3713,6 +3826,15 @@ impl Tool for ContainersTool {
                     cx.toast(
                         hs_core::tool::ToastLevel::Info,
                         cx.services.t("why-pick-first"),
+                    );
+                }
+                true
+            }
+            "containers.draw" => {
+                if self.drawing.is_none() && !self.start_drawing(cx.services) {
+                    cx.toast(
+                        hs_core::tool::ToastLevel::Info,
+                        cx.services.t("container-draw-pick"),
                     );
                 }
                 true

@@ -184,8 +184,11 @@ changed the answer, and the reasons are worth keeping:
   engine usually is - without someone first exposing a socket, and it
   cannot reach one over SSH without forwarding a socket through the
   tunnel manager. The CLI reaches all four by construction, because
-  `wsl.exe -d <d> -- docker …` and `ssh host docker …` are just
-  prefixes.
+  `wsl.exe -d <d> --exec docker …` and `ssh host docker …` are just
+  prefixes. `--exec`, never `--`: that one gives the line to the
+  distribution's shell, which runs a `$(…)` it finds in an argument
+  (BUG-0230). The engine must therefore be on the distribution's own
+  `PATH`, not only on one a shell profile sets.
 - **One parser, both engines.** `docker` and `podman` accept the same
   `--format '{{json .}}'`, so one code path serves both. Two API
   clients would not.
@@ -738,3 +741,10 @@ sentence how its last run ended, then what that rests on. Back to the List close
   memory limit, probes or health check, restart policy.
 - **Bounds:** the last 200 lines and at most 256 KB of a log. Secrets this
   session knows are masked in the log and the events. Nothing is stored.
+
+## Addendum (2026-12-31): Draw Diagram (FEAT-0259)
+
+A Compose project that has its files, or the one namespace a cluster tab is
+narrowed to, opens as an architecture diagram in Graphics (Ctrl+Alt+D). What
+is in it, and what never is, is in graphics.md. Both are reads and are offered
+on a protected host too.

@@ -13,7 +13,13 @@ mod imp {
     use std::sync::Arc;
 
     use parking_lot::{Mutex, RwLock};
+    use tool_browser::capture::{self, Captured};
     use tool_browser::{Cmd, HostEvent, INIT_SCRIPT, PageDesire, SharedBrowser, is_blocked};
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DevToolsProtocolEventReceiver;
+    use webview2_com::{
+        CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR,
+        DevToolsProtocolEventReceivedEventHandler, take_pwstr,
+    };
 
     struct View {
         webview: wry::WebView,
@@ -30,6 +36,9 @@ mod imp {
         visible: bool,
         bounds: egui::Rect,
         url: String,
+        /// Its requests are reported (FEAT-0257), and what they come from.
+        capture: bool,
+        receivers: Vec<ICoreWebView2DevToolsProtocolEventReceiver>,
     }
 
     pub struct BrowserHost {
@@ -203,6 +212,8 @@ mod imp {
                 visible: true,
                 bounds,
                 url: page.url.clone(),
+                capture: false,
+                receivers: Vec::new(),
             })
         }
 
@@ -396,6 +407,17 @@ mod imp {
                                 }
                                 continue;
                             }
+                            // Only while it shows: nobody takes what a
+                            // page behind another reports.
+                            let capture = page.capture && is_active && tab.rect.is_some();
+                            if v.capture != capture {
+                                v.capture = capture;
+                                if let Err(e) = set_capture(v, page.id, &self.events, ctx) {
+                                    tracing::warn!("browser host: requests: {e}");
+                                    let e = HostEvent::Error(page.id, e.to_string());
+                                    self.events.lock().push(e);
+                                }
+                            }
                             if v.adblock != page.adblock {
                                 v.adblock = page.adblock;
                                 let _ = v.webview.evaluate_script(&format!(
@@ -509,6 +531,7 @@ mod imp {
                                 dark: false,
                                 zoom: 1.0,
                                 devtools: false,
+                                capture: false,
                             };
                             match self.create(frame, ctx, &page, r, ppp, true) {
                                 Ok(v) => {
@@ -745,6 +768,77 @@ mod imp {
                 SetFocus(w.hwnd.get());
             }
         }
+    }
+
+    /// Have the web view report the page's requests, or stop it. They come
+    /// over the DevTools protocol inside the process: no port is opened.
+    fn set_capture(
+        v: &mut View,
+        page: u64,
+        events: &Arc<Mutex<Vec<HostEvent>>>,
+        ctx: &egui::Context,
+    ) -> webview2_com::Result<()> {
+        use wry::WebViewExtWindows;
+        let core = v.webview.webview();
+        let text = |t: &str| CoTaskMemPWSTR::from(t);
+        if v.capture && v.receivers.is_empty() {
+            for name in ["Network.requestWillBeSent", "Network.responseReceived"] {
+                let sent = name.ends_with("Sent");
+                let (events, ctx) = (events.clone(), ctx.clone());
+                let handler =
+                    DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                        let Some(args) = args else {
+                            return Ok(());
+                        };
+                        let mut json = Default::default();
+                        // SAFETY: a call on the live arguments of this
+                        // event; the string it gives is ours to free, which
+                        // `take_pwstr` does.
+                        let json = unsafe {
+                            args.ParameterObjectAsJson(&mut json)?;
+                            take_pwstr(json)
+                        };
+                        let event = if sent {
+                            Captured::from_event(&json)
+                                .map(|c| HostEvent::Request(page, Box::new(c)))
+                        } else {
+                            capture::answered(&json)
+                                .map(|(id, status)| HostEvent::Answered(page, id, status))
+                        };
+                        if let Some(event) = event {
+                            events.lock().push(event);
+                            ctx.request_repaint();
+                        }
+                        Ok(())
+                    }));
+                let mut token = 0;
+                // SAFETY: calls on the view's own COM object, on the UI
+                // thread it lives on; the strings outlive the calls.
+                unsafe {
+                    let receiver =
+                        core.GetDevToolsProtocolEventReceiver(*text(name).as_ref().as_pcwstr())?;
+                    receiver.add_DevToolsProtocolEventReceived(&handler, &mut token)?;
+                    v.receivers.push(receiver);
+                }
+            }
+        }
+        let (method, params) = if v.capture {
+            let max = capture::MAX_BODY;
+            ("Network.enable", format!("{{\"maxPostDataSize\":{max}}}"))
+        } else {
+            ("Network.disable", "{}".to_string())
+        };
+        let (method, params) = (text(method), text(&params));
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: as above.
+        unsafe {
+            core.CallDevToolsProtocolMethod(
+                *method.as_ref().as_pcwstr(),
+                *params.as_ref().as_pcwstr(),
+                &done,
+            )?;
+        }
+        Ok(())
     }
 
     pub(crate) fn to_bounds(r: egui::Rect, ppp: f32) -> wry::Rect {

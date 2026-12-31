@@ -340,3 +340,181 @@ fn the_debug_panel_keeps_its_height_frame_after_frame() {
         "the panel grew: its Console tab moved from y={first} to y={later}"
     );
 }
+
+/// An Editor tab drawn over a data folder of its own.
+struct Bench {
+    tmp: tempfile::TempDir,
+    pane: egui_kittest::Harness<'static, BenchPane>,
+}
+
+struct BenchPane {
+    tool: Box<dyn hs_core::tool::Tool>,
+    boot: crate::bootstrap::Boot,
+    fonts_ready: bool,
+}
+
+impl BenchPane {
+    fn with<R>(
+        &mut self,
+        f: impl FnOnce(&mut dyn hs_core::tool::Tool, &mut ToolContext) -> R,
+    ) -> R {
+        let mut actions = Vec::new();
+        let mut cx = ToolContext {
+            services: &self.boot.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut actions,
+            is_home: false,
+        };
+        f(self.tool.as_mut(), &mut cx)
+    }
+}
+
+impl Bench {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(&tmp.path().join("data"))).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let tool = tool_editor::EditorFactory.create(&boot.services, None);
+        let pane = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1300.0, 800.0))
+            .build_ui_state(
+                |ui, st: &mut BenchPane| {
+                    if !st.fonts_ready {
+                        hs_ui::icons::install_fonts(ui.ctx());
+                        st.fonts_ready = true;
+                        return;
+                    }
+                    st.with(|tool, cx| tool.ui(ui, cx));
+                },
+                BenchPane {
+                    tool,
+                    boot,
+                    fonts_ready: false,
+                },
+            );
+        Self { tmp, pane }
+    }
+
+    fn open(&mut self, name: &str, text: &str) -> std::path::PathBuf {
+        let path = self.tmp.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let uri = path.to_string_lossy().to_string();
+        let open = |tool: &mut dyn hs_core::tool::Tool, cx: &mut ToolContext| {
+            tool.open(OpenRequest::File { uri, line: None }, cx)
+        };
+        assert!(self.pane.state_mut().with(open));
+        self.pane.run_steps(3);
+        path
+    }
+
+    fn command(&mut self, id: &str) {
+        assert!(
+            self.pane
+                .state_mut()
+                .with(|tool, cx| tool.run_command(id, cx))
+        );
+        self.pane.run_steps(2);
+    }
+
+    /// Click into the text and type at its start.
+    fn type_at_start(&mut self, text: &str) {
+        self.click_text();
+        self.pane
+            .key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Home);
+        self.pane.run_steps(2);
+        self.pane.event(egui::Event::Text(text.into()));
+        self.pane.run_steps(2);
+    }
+
+    fn click_text(&mut self) {
+        let at = egui::pos2(900.0, 400.0);
+        self.pane.hover_at(at);
+        self.pane.drag_at(at);
+        self.pane.drop_at(at);
+        self.pane.run_steps(2);
+    }
+
+    fn until(&mut self, what: &str, ready: impl Fn(&Self) -> bool) {
+        let start = std::time::Instant::now();
+        while !ready(self) {
+            assert!(start.elapsed().as_secs() < 20, "no {what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            self.pane.run_steps(1);
+        }
+    }
+
+    fn kept(&self) -> Vec<String> {
+        fn walk(dir: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    walk(&e.path(), out);
+                } else {
+                    out.push(std::fs::read_to_string(e.path()).unwrap_or_default());
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.tmp.path().join("data/local-history"), &mut out);
+        out.sort();
+        out
+    }
+}
+
+#[test]
+fn an_earlier_version_is_restored_as_one_undo_step() {
+    use egui_kittest::kittest::Queryable;
+    let mut b = Bench::new();
+    let file = b.open("notes.txt", "one\ntwo\n");
+    let disk = || std::fs::read_to_string(&file).unwrap();
+    b.type_at_start("X");
+    b.command("file.save");
+    assert_eq!(disk(), "Xone\ntwo\n");
+    b.until("two versions", |b| b.kept().len() == 2);
+    assert_eq!(b.kept(), ["Xone\ntwo\n", "one\ntwo\n"]);
+
+    b.command("editor.local_history");
+    // The newest is what is in the editor: the one before it is picked.
+    b.until("comparison", |b| b.pane.query_by_label("+1").is_some());
+    b.pane.get_by_label_contains("Restore").click();
+    b.until("editor", |b| {
+        b.pane.query_by_label_contains("Local History of").is_none()
+    });
+    assert_eq!(disk(), "Xone\ntwo\n", "the file waits for a save");
+    b.command("file.save");
+    assert_eq!(disk(), "one\ntwo\n");
+    b.click_text();
+    b.pane
+        .key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    b.pane.run_steps(2);
+    b.command("file.save");
+    assert_eq!(disk(), "Xone\ntwo\n", "one undo takes it back");
+}
+
+#[test]
+fn an_environment_file_leaves_no_copy_and_the_setting_stops_all() {
+    use egui_kittest::kittest::Queryable;
+    let mut b = Bench::new();
+    let env = b.open(".env.local", "DB_PASSWORD=needle-7413\n");
+    b.type_at_start("#");
+    b.command("file.save");
+    assert!(std::fs::read_to_string(&env).unwrap().starts_with('#'));
+    b.command("editor.local_history");
+    b.until("reason", |b| {
+        b.pane
+            .query_by_label_contains("versions are not encrypted")
+            .is_some()
+    });
+    let s = b.pane.state().boot.services.clone();
+    s.settings.write().editor.local_history = false;
+    b.open("plain.txt", "needle-7413\n");
+    b.type_at_start("#");
+    b.command("file.save");
+    b.command("editor.local_history");
+    b.until("reason", |b| {
+        b.pane
+            .query_by_label_contains("Local History is off")
+            .is_some()
+    });
+    assert!(b.kept().is_empty());
+}

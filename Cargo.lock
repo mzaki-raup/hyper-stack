@@ -4064,6 +4064,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "serde_norway",
  "svg2pdf",
 ]
 
@@ -4381,6 +4382,7 @@ dependencies = [
  "tool-terminal",
  "tool-tracker",
  "tracing",
+ "webview2-com",
  "windows-sys 0.61.2",
  "winresource",
  "wry",
@@ -10105,6 +10107,7 @@ dependencies = [
  "egui",
  "hs-container",
  "hs-core",
+ "hs-diagram",
  "hs-ui",
  "parking_lot",
  "serde",
@@ -10167,6 +10170,7 @@ dependencies = [
  "des",
  "egui",
  "egui_kittest",
+ "flate2",
  "hickory-resolver",
  "hmac 0.12.1",
  "hs-core",

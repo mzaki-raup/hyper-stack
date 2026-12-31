@@ -293,6 +293,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("nosql.compare", "Ctrl+Alt+Shift+F8"),
     ("redis.watch", "Ctrl+Alt+Shift+Z"),
     ("db.chart", "Ctrl+Alt+Shift+F11"),
+    ("editor.local_history", "Ctrl+Alt+Shift+5"),
     ("queue.send_back", "Ctrl+Alt+Shift+F4"),
     ("s3.map", "Ctrl+Alt+Shift+F1"),
     ("db.pin", "Ctrl+Alt+Shift+F2"),
@@ -351,6 +352,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("nosql/nosql.new_view", "Ctrl+Alt+Shift+W"),
     ("nosql/nosql.replication", "Ctrl+Alt+Y"),
     ("nosql/nosql.new_replication", "Ctrl+Alt+Shift+Y"),
+    ("browser/browser.requests", "Ctrl+Alt+R"),
+    ("containers/containers.draw", "Ctrl+Alt+D"),
+    ("tracker/tracker.start", "Ctrl+Alt+S"),
+    ("git/git.bisect", "Ctrl+Alt+B"),
+    ("git/git.bisect_good", "Ctrl+Alt+G"),
+    ("git/git.bisect_bad", "Ctrl+Alt+N"),
+    ("git/git.bisect_skip", "Ctrl+Alt+K"),
+    ("git/git.bisect_stop", "Ctrl+Alt+Shift+B"),
     // IntelliJ's keys, while an Editor tab is in front (FEAT-0181). A
     // `scope/action` row wins over a global one with the same keys there
     // and is unknown everywhere else.
@@ -362,6 +371,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("editor/editor.stop", "Ctrl+F2"),
     ("editor/editor.configs", "Alt+Shift+F10"),
     ("editor/editor.debug_configs", "Alt+Shift+F9"),
+    ("editor/editor.run_test", "Ctrl+Shift+F10"),
+    ("editor/editor.run_file_tests", "Ctrl+Alt+Shift+T"),
+    ("editor/editor.rerun_tests", "Ctrl+Shift+F9"),
+    ("editor/editor.tests", "Alt+4"),
     ("editor/editor.recent_files", "Ctrl+E"),
     ("editor/editor.file_structure", "Ctrl+F12"),
     ("editor/editor.back", "Ctrl+Alt+Left"),

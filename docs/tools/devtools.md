@@ -553,3 +553,27 @@ Category Data formats (the sidebar's Encoding group). One input, one
 - Options: indent 2, 4 or Tab.
 - The XML tab keeps its check and its re-indent; this tab does not
   replace it.
+
+## Addendum (2026-12-31): Chains (FEAT-0258)
+
+A tab of its own in the Text group (`devtools://chain`): the output of one
+tool into the next.
+
+- **Steps that take and give text or bytes:** Base64, Hex and URL (decode and
+  encode), Gzip (decompress and compress), JSON (format, minify), XML and SQL
+  (format), YAML to JSON and back, Delimited Text to JSON, JWT Claims (read,
+  not verified) and SHA-256. Each uses its tool's own code. Tools that need a
+  key, a file, a pattern or the network, and those with no single input
+  (Diff, Generators, QR, Ports), are not steps.
+- Between steps go bytes, so Base64 to gzip to JSON works. A step that needs
+  text says so when it gets something else.
+- Each step shows how much it gave. **One that fails names itself** - its
+  number, its name and why - and nothing runs after it. An output that is no
+  text is shown in hexadecimal.
+- Steps are dragged by their grip, changed in place and removed.
+- **Saved** under a name in the workspace's `chains.toml`: the name and the
+  steps, never the input, which is not kept with the tab either (it is often
+  a token). A saved chain is found by Go to Anything. A file that cannot be
+  read is said and not written over.
+- Run off the UI thread, one run at a time. No step gives more than 64 MB, so
+  a small gzip that unpacks without end stops there.

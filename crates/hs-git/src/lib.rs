@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+pub mod bisect;
 pub mod blame;
 pub mod conflict;
 pub mod diff;

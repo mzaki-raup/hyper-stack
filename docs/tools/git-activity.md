@@ -875,3 +875,29 @@ and logs); linking issue numbers in commit messages
 A diff and both lists of changed files draw only the rows on screen, and the
 pane shares the status and the diff with the task that read them instead of
 copying them.
+
+## Addendum (2026-12-31): bisect (FEAT-0255)
+
+A guided search for the commit that broke something, over `git bisect`.
+
+- **Start:** the toolbar's Bisect panel (`git.bisect`), or *Bisect from Here*
+  on a commit in History. It takes the last known good commit and the known
+  bad one (empty: HEAD), typed or picked from the tags and branches. It is
+  refused while files Git tracks are changed, since each step checks another
+  commit out over them, and while a merge, rebase or cherry-pick is under
+  way. A name that is no commit, or a good commit that is not before the bad
+  one, begins nothing.
+- **The bar** under the toolbar shows the commit to try, how many are left
+  and how many tries that is at the most, with **Good**, **Bad**, **Skip**
+  and **Stop Bisect**. At the end it names the first bad commit, with its
+  author, date and Copy Commit Hash; when only skipped commits are left it
+  lists those it can be.
+- **Stop** checks out what was checked out before. While the search is not
+  over it asks first, for what was marked is forgotten.
+- **Nothing is kept by the app:** what is shown is read from Git's own files
+  and refs (`BISECT_START`, `BISECT_TERMS`, `refs/bisect/*`) at each refresh.
+  So a search is picked up again after the app was closed, and so is one that
+  was begun on the command line, with words of its own too (`--term-old`).
+- **Keys** while a Git tab is in front: Ctrl+Alt+B start, Ctrl+Alt+G good,
+  Ctrl+Alt+N bad, Ctrl+Alt+K skip, Ctrl+Alt+Shift+B stop.
+- Not there: running a script at each step (`git bisect run`).

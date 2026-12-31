@@ -898,6 +898,11 @@ pub struct Editor {
     pub right_click_copy_paste: bool,
     /// The file in small at the right edge of an editor.
     pub minimap: bool,
+    /// Keep earlier versions of a file when it is saved (FEAT-0253).
+    pub local_history: bool,
+    pub local_history_days: u32,
+    /// For all files together.
+    pub local_history_mb: u32,
     pub trim_trailing_whitespace: bool,
     pub insert_final_newline: bool,
     /// Reload an unmodified buffer silently when the file changes on disk.
@@ -1093,6 +1098,9 @@ impl Default for Editor {
             font_family: "jetbrains-mono-nf".into(),
             right_click_copy_paste: true,
             minimap: true,
+            local_history: true,
+            local_history_days: 30,
+            local_history_mb: 200,
             trim_trailing_whitespace: false,
             insert_final_newline: false,
             auto_reload: true,

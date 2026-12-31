@@ -58,6 +58,8 @@ mod tabspace;
 mod tabspace_tests;
 mod timeline_ui;
 mod tools;
+#[cfg(test)]
+mod tracker_tests;
 mod vault_work;
 mod window_state;
 

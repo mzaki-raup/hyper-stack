@@ -16,6 +16,7 @@ use hs_editor::merge::{self, MergeEvent, MergePane};
 use hs_git::{ChangedFile, FileDiff, FileStatus, Kind, Side, Status};
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
+use hs_ui::tip::TipExt;
 use parking_lot::Mutex;
 
 use crate::blame::BlameView;
@@ -83,6 +84,9 @@ pub struct RepoPane {
     /// A merge, rebase or cherry-pick that git has paused on.
     op_state: Option<hs_git::OperationState>,
     op_state_slot: Slot<Option<hs_git::OperationState>>,
+    /// The search for a bad commit that is under way (FEAT-0255).
+    bisect: Option<hs_git::bisect::Bisect>,
+    bisect_slot: Slot<Result<Option<hs_git::bisect::Bisect>, String>>,
     verbs: Verbs,
     /// The saved credential the network verbs hand to git, by id.
     credential: String,
@@ -278,6 +282,11 @@ impl RepoPane {
                 self.tree.view = View::Files;
                 self.files.upload();
             }
+            "git.bisect" if self.bisect.is_none() => self.verbs.panel = Panel::Bisect,
+            "git.bisect_good" => self.bisect_mark(s, hs_git::bisect::Mark::Good),
+            "git.bisect_bad" => self.bisect_mark(s, hs_git::bisect::Mark::Bad),
+            "git.bisect_skip" => self.bisect_mark(s, hs_git::bisect::Mark::Skip),
+            "git.bisect_stop" => self.bisect_stop(s),
             "git.branch" => self.verbs.panel = Panel::Branch,
             "git.merge" => self.verbs.panel = Panel::Merge,
             "git.rebase" => self.verbs.panel = Panel::Rebase,
@@ -382,11 +391,13 @@ impl RepoPane {
         let slot = self.status_slot.clone();
         let remote = self.remote_slot.clone();
         let op_state = self.op_state_slot.clone();
+        let bisect = self.bisect_slot.clone();
         let ai_context = self.assistant.open.then(|| self.ai_context_slot.clone());
         s.runtime.spawn_blocking(move || {
             let st = hs_git::status(&root).map_err(|e| e.to_string());
             *slot.lock() = Some(st);
             *op_state.lock() = Some(hs_git::operation_state(&root));
+            *bisect.lock() = Some(hs_git::bisect::state(&root).map_err(|e| e.to_string()));
             // What the assistant sees, only while its column is open: a
             // bounded picture, never the whole tree.
             if let Some(ctx) = ai_context {
@@ -604,6 +615,13 @@ impl RepoPane {
         if let Some(st) = self.op_state_slot.lock().take() {
             self.op_state = st;
         }
+        if let Some(b) = self.bisect_slot.lock().take() {
+            match b {
+                Ok(b) => self.bisect = b,
+                // What was known of it stays; the reason is in the log.
+                Err(e) => tracing::warn!("bisect state not read: {e}"),
+            }
+        }
         if let Some(c) = self.ai_context_slot.lock().take() {
             self.ai_context = c;
         }
@@ -815,12 +833,14 @@ impl RepoPane {
         }
         self.confirm_bar(ui, theme, cx);
         self.operation_bar(ui, theme, cx);
+        self.bisect_bar(ui, theme, cx);
         let facts_branches = self.tree.refs.branches.clone();
         let facts_remotes = self.tree.refs.remotes.clone();
         let current = self.status.as_ref().and_then(|st| st.branch.clone());
         let facts = Facts {
             branches: &facts_branches,
             remotes: &facts_remotes,
+            tags: &self.tree.refs.tags,
             current: current.as_deref(),
         };
         let busy = self.busy.is_some();
@@ -1155,6 +1175,132 @@ impl RepoPane {
         }
     }
 
+    /// The search under way: the commit to try, or the one that was found.
+    fn bisect_bar(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        use hs_git::bisect::{Mark, Step, tries};
+        let Some(b) = &self.bisect else {
+            return;
+        };
+        let s = cx.services;
+        let busy = self.busy.is_some();
+        let named = |c: &hs_git::Commit| format!("{} {}", c.short, c.subject);
+        let by = |c: &hs_git::Commit| format!("{}, {}", c.author, history::local_date(c.time));
+        let (title, facts, lines) = match &b.step {
+            Step::Try { commit, left } => (
+                s.i18n
+                    .t_args("git-bisect-try", &[("commit", &named(commit))]),
+                s.i18n.t_args(
+                    "git-bisect-left",
+                    &[
+                        ("count", &left.to_string()),
+                        ("tries", &tries(*left).to_string()),
+                    ],
+                ),
+                Vec::new(),
+            ),
+            Step::Found(c) => (
+                s.i18n.t_args("git-bisect-found", &[("commit", &named(c))]),
+                by(c),
+                Vec::new(),
+            ),
+            Step::OneOf(list) => (
+                s.t("git-bisect-one-of"),
+                String::new(),
+                list.iter()
+                    .map(|c| format!("{}  ({})", named(c), by(c)))
+                    .collect(),
+            ),
+            Step::Waiting => (s.t("git-bisect-waiting"), String::new(), Vec::new()),
+        };
+        let trying = !b.is_over();
+        let found = match &b.step {
+            Step::Found(c) => Some(c.id.clone()),
+            _ => None,
+        };
+        let colour = if trying { theme.accent } else { theme.success };
+        let (mut mark, mut stop, mut copy) = (None, false, false);
+        egui::Frame::new()
+            .fill(colour.linear_multiply(0.12))
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let title = egui::RichText::new(format!("{} {title}", ph::MAGNIFYING_GLASS));
+                ui.add(egui::Label::new(title.strong()).truncate());
+                for line in lines {
+                    ui.add(egui::Label::new(line).truncate());
+                }
+                if !facts.is_empty() {
+                    ui.label(egui::RichText::new(facts).color(theme.text_muted));
+                }
+                ui.add_space(hs_ui::form::PANE_GAP);
+                hs_ui::form::centred_row_wrapped(ui, |ui| {
+                    let button = |ui: &mut egui::Ui, on: bool, glyph: &str, key: &str| {
+                        let label = s.t(key);
+                        let r = ui.add_enabled(on && !busy, |ui: &mut egui::Ui| {
+                            hs_ui::form::button(ui, theme, glyph, &label)
+                        });
+                        r.tip(s.t(&format!("{key}-tip"))).clicked()
+                    };
+                    if trying {
+                        for (m, glyph, key) in [
+                            (Mark::Good, ph::CHECK, "git-bisect-good"),
+                            (Mark::Bad, ph::BUG, "git-bisect-bad"),
+                            (Mark::Skip, ph::SKIP_FORWARD, "git-bisect-skip"),
+                        ] {
+                            if button(ui, true, glyph, key) {
+                                mark = Some(m);
+                            }
+                        }
+                    }
+                    copy = found.is_some() && button(ui, true, ph::COPY, "git-bisect-copy");
+                    stop = button(ui, true, ph::STOP, "git-bisect-stop");
+                });
+            });
+        if copy && let Some(id) = found {
+            ui.ctx().copy_text(id);
+        }
+        if let Some(m) = mark {
+            self.bisect_mark(s, m);
+        }
+        if stop {
+            self.bisect_stop(s);
+        }
+    }
+
+    fn bisect_mark(&mut self, s: &Services, mark: hs_git::bisect::Mark) {
+        use hs_git::bisect::Mark;
+        if self.bisect.as_ref().is_none_or(|b| b.is_over()) {
+            return;
+        }
+        let key = match mark {
+            Mark::Good => "git-bisect-good",
+            Mark::Bad => "git-bisect-bad",
+            Mark::Skip => "git-bisect-skip",
+        };
+        // Quiet: the bar shows the next commit.
+        self.run_quiet(s, s.t(key), move |r| {
+            hs_git::bisect::mark(r, mark)
+                .map(|()| String::new())
+                .map_err(|e| e.to_string())
+        });
+    }
+
+    /// Back to where it began. What was marked is gone with it, so it asks
+    /// first while the search is not over.
+    fn bisect_stop(&mut self, s: &Services) {
+        let Some(b) = &self.bisect else {
+            return;
+        };
+        let question =
+            (!b.is_over()).then(|| s.i18n.t_args("git-bisect-stop-ask", &[("from", &b.from)]));
+        let op = Op::new(s.t("git-bisect-stop"), |r| {
+            hs_git::bisect::stop(r)
+                .map(|()| String::new())
+                .map_err(|e| e.to_string())
+        });
+        self.guarded(s, question, op);
+    }
+
     /// What a row of the tree asked for.
     fn tree_pick(&mut self, s: &Services, p: tree::Pick) {
         use tree::Pick as P;
@@ -1341,6 +1487,7 @@ impl RepoPane {
             }
             Some(history::Pick::BranchAt(id)) => self.verbs.branch_at(&id),
             Some(history::Pick::TagAt(id)) => self.verbs.tag_at(&id),
+            Some(history::Pick::BisectFrom(id)) => self.verbs.bisect_from(&id),
             None => {}
         }
     }

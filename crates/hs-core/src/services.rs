@@ -65,6 +65,8 @@ pub struct Services {
     pub runbook: crate::runbook::Registry,
     /// Who can say what happened in a window of time (docs/04, FEAT-0235).
     pub timeline: crate::timeline::Registry,
+    /// Who starts a branch for a tool that is not Git (FEAT-0256).
+    pub branches: crate::branches::Slot,
     /// The record of every write a tool sends for the user (docs/06,
     /// FEAT-0228).
     pub audit: crate::audit::Audit,

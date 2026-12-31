@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+serde_norway.workspace = true
 resvg = "0.45"
 svg2pdf = "0.13"
 roxmltree = "0.20"

@@ -141,13 +141,15 @@ impl Engine {
         let mut global = self.global_args();
         global.extend(tail);
         match self.fields.transport {
-            // `wsl.exe -d <distro> -- docker …`: the distribution is
-            // addressed before the program, and `--` keeps wsl from
-            // reading the engine's own flags.
+            // `wsl.exe -d <distro> --exec docker …`: the distribution is
+            // addressed before the program. `--exec`, never `--`: that
+            // one hands the line to the distribution's shell, which
+            // runs a `$(…)` in an argument - and a Compose file's path
+            // comes from a label an image can set (BUG-0230).
             Transport::Wsl => {
                 let mut args = vec!["-d".to_string()];
                 args.push(self.fields.distro.clone());
-                args.push("--".to_string());
+                args.push("--exec".to_string());
                 args.push(self.program.clone());
                 args.extend(global);
                 Invocation {
@@ -553,9 +555,9 @@ mod tests {
         assert!(!args.contains(&"--tlsverify".to_string()));
     }
 
-    /// `wsl.exe -d <distro> -- docker …`. The prefix comes before the
-    /// program, and `--` stops wsl from reading the engine's flags as
-    /// its own.
+    /// `wsl.exe -d <distro> --exec docker …`. The prefix comes before
+    /// the program, and `--exec` stops wsl from reading the engine's
+    /// flags as its own and keeps the shell out of it (BUG-0230).
     #[test]
     fn a_wsl_engine_is_prefixed_before_the_program() {
         let e = engine(
@@ -570,7 +572,7 @@ mod tests {
         assert_eq!(inv.program, "wsl.exe");
         assert_eq!(inv.args[0], "-d");
         assert_eq!(inv.args[1], "Ubuntu-24.04");
-        assert_eq!(inv.args[2], "--", "or wsl eats the engine's flags");
+        assert_eq!(inv.args[2], "--exec", "or a shell reads the arguments");
         assert_eq!(inv.args[3], "docker");
         assert_eq!(inv.args[4], "ps");
         assert!(inv.remote_ssh.is_none());
@@ -691,7 +693,7 @@ mod tests {
             },
         );
         let line = e.follow_logs_line("af48259fe8da", 2000);
-        assert!(line.starts_with("wsl.exe -d Ubuntu-24.04 -- docker logs"));
+        assert!(line.starts_with("wsl.exe -d Ubuntu-24.04 --exec docker logs"));
         assert!(line.contains("--follow"));
         assert!(line.contains("--tail 2000"));
         assert!(line.contains("af48259fe8da"));

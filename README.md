@@ -277,6 +277,8 @@ Across every activity (2026-11-06/07):
 | **Debugger** — breakpoints in the gutter (F9), the stopped line with an arrow, Continue/Step controls (F5, F10, F11), and the Variables tab of the debug panel; adapters (CodeLLDB, lldb-dap, debugpy, delve, netcoredbg) are installed by you, configurations come from `.hyperstack/debug.json`, `.vscode/launch.json` or are generated; with the Log Level at Debug, every request, response and event of a session is written to the log by its name and numbers, never its values | **Call Stack** — frames of the paused thread; clicking one shows its variables and line |
 | ![AI Cascade](docs/screenshots/editor-ai-cascade.png) | |
 | **Cascade** — toggle it beside the scope to keep the assistant working on the updated file, one reviewable step at a time | **Terminal in the editor** (Ctrl+`) — a shell at the foot of the pane, started in the project's folder, several side by side; Run (F5) and Build go there, and a web app opens in the Browser at the address it prints |
+| ![Local History](docs/screenshots/editor-local-history.png) | ![One test class run from the gutter](docs/screenshots/editor-tests.png) |
+| **Local History** (Ctrl+Alt+Shift+5) — earlier versions of a file, kept on each save without Git: pick one to see what changed since, and Restore puts it back as one undo step. 30 days and 200 MB by default, set or turned off in Settings → Editor; `.env`, key and credential files are never kept | **Run a test** (Ctrl+Shift+F10) — an arrow beside each Rust and Java test, module and class runs just that, with Cargo, Maven or Gradle; the Tests panel (Alt+4) lists what failed first, with its output, and a click goes to the line it failed on |
 
 ### Git
 
@@ -290,6 +292,8 @@ Across every activity (2026-11-06/07):
 | **Merge editor** — a conflicted file opens three ways: ours, base and theirs over a result you can edit. Changes of one side are already in it; each conflict takes Ours, Theirs, Both, Base or your own text, with Previous and Next between them; **Save** keeps Git's markers for what is still open, and **Save and Mark Resolved** stages the file | **Interactive Rebase** — commits oldest first with Pick / Squash / Fixup / Drop and move arrows; merge, rebase and cherry-pick offer Continue / Skip / Abort when Git pauses |
 | ![Tags](docs/screenshots/editor-git-tags.png) | ![Commit prefix](docs/screenshots/editor-git-prefix.png) |
 | **Tags** - lightweight or annotated, created from their own menu and pushed or deleted per tag | **Commit prefixes** - pick a Conventional Commit type; it is inserted once with its meaning, and Clear Prefix removes it |
+| ![Bisect](docs/screenshots/git-bisect.png) | |
+| **Bisect** (Ctrl+Alt+B) - give the last good commit and a bad one, try what Git checks out and press Good, Bad or Skip: the bar says how many tries are left and in the end names the first bad commit; Stop goes back to your branch | |
 
 **The Git activity** (2026-10-29/30, v0.98 to v0.103, spec
 [docs/tools/git-activity.md](docs/tools/git-activity.md)) sits right after
@@ -622,6 +626,10 @@ One tab per issue tracker or wiki: **Jira** (Cloud and Data Center), **Redmine**
 | ![Review an edit](docs/screenshots/tracker-review.png) | ![Settings → Tracker](docs/screenshots/tracker-settings.png) |
 | **Guards** - Edit shows what will change, field by field, before it is sent; a read-only or protected connection disables every write and the driver refuses them too; a protected one's unlock asks first, naming the environment | **Settings → Tracker** - a button per kind, Cloud or Data Center for Atlassian's, and the credential the tracker takes (a Redmine API key here), kept in the vault |
 
+- **Start Work** (Ctrl+Alt+S) - from an issue in one step: a branch named after it in the project you pick, its status moved and the project opened in the Editor. The branch comes first; when Git refuses, nothing else is done.
+
+![Start Work on an issue](docs/screenshots/tracker-start-work.png)
+
 - **Query** - JQL for Jira, CQL for Confluence, and for the others the words GitHub uses (`is:open label:bug assignee:ada`); saved queries are kept with the tracker.
 - **Projects and Search Builder** (Redmine and Jira) - a searchable projects column, hidden from the toolbar's first button, runs the list for the picked project; the Search Builder's dropdowns (status, assignee, author, type, priority, from the server) write the query into the bar and run it.
 - **Sub-tickets** - a ticket's page shows its parent and its sub-tickets (Redmine's, nested ones indented, and Jira's), each opening its own page.
@@ -887,7 +895,9 @@ any other activity's field - to see its value; a secret stays masked. A non-GET 
 | ![QR Code](docs/screenshots/devtools-qr.png) | ![Delimited Text](docs/screenshots/devtools-delimited.png) |
 | **QR Code** - a code for a text, a link, a Wi-Fi network, a contact, an email, an SMS, a phone number or a place, with error correction, module size and quiet zone; saved as PNG or SVG | **Delimited Text** - CSV, tab-separated or any one-character delimiter (detected, or chosen) as a table, with another delimiter, as a Markdown table or as JSON |
 | ![Format](docs/screenshots/devtools-format.png) | ![Utility toolbar](docs/screenshots/devtools-toolbar.png) |
-| **Format** - prettify or minify JSON, XML and SQL: indent of 2, 4 or a tab, SQL keywords upper, lower or as written; only white space changes, so key order and numbers stay | **Utility tabs** (2026-10-29) - every utility opens in its own tab under a toolbar row that names it and keeps the hard-right corner for an AI Assistant control; the activity's dashboard lists all twenty-two |
+| **Format** - prettify or minify JSON, XML and SQL: indent of 2, 4 or a tab, SQL keywords upper, lower or as written; only white space changes, so key order and numbers stay | **Utility tabs** (2026-10-29) - every utility opens in its own tab under a toolbar row that names it and keeps the hard-right corner for an AI Assistant control; the activity's dashboard lists all twenty-three |
+| ![Chains](docs/screenshots/devtools-chain.png) | |
+| **Chains** - the output of one tool into the next, such as Base64 to gzip to JSON: seventeen steps to order by dragging, each with the size it gave, and one that fails names itself. Saved under a name and found by Go to Anything; the input is never saved | |
 
 Also **TOML** and **XML** (check, format, convert) and **Firebase tokens**;
 keys typed into a utility are never saved. Each utility wears its own
@@ -915,6 +925,8 @@ empty, and Listening Ports' Kill asking before it acts.
 | **Proper node shapes** — the database is a cylinder, decisions are diamonds and the Outline carries a shape icon for every node | **Save to Project** — pick an open Editor project, keep `docs/diagrams`, name the file |
 | ![Edge properties](docs/screenshots/graphics-edge-properties.png) | ![Sequence](docs/screenshots/graphics-sequence.png) |
 | **Edge editing** — select an edge from the Outline to edit its label, arrow, route, dashed or dotted line, waypoints and deletion | **Sequence template** — Client, API and Database with labelled request and insert messages |
+| ![A Kubernetes namespace drawn](docs/screenshots/graphics-from-namespace.png) | |
+| **From Compose or a namespace** — Draw Diagram (Ctrl+Alt+D) in Containers, or Import → Compose File…: services with their images and ports, networks as frames, `depends_on`, ingresses and what each service leads to, as an architecture diagram to edit. Values of the environment are never drawn | |
 
 **Implemented (2026-10-20):** the activity shell, the dashboard and Recent
 list, the separate Image and Icon tabs, Convert to Icon and icon colour-key
@@ -965,6 +977,8 @@ Properties toggle that hides the settings column.
 | **Browser** — WebView2 pages in multi-row tabs, with favourites and saved logins in the sidebar: address bar with search fallback, back/forward/reload/home, per-page ad and tracker blocking, JavaScript switch, forced dark rendering, zoom, Inspect, Print; pages restored per workspace; Shift+click a terminal link to open it here (Windows). **Ctrl+T** and **Ctrl+N** open a new page and **Ctrl+Tab** / **Ctrl+Shift+Tab** turn the pages - also while a web page has the keyboard, as do the keys that turn the activities | |
 | ![Favourites](docs/screenshots/browser-favourites.png) | ![Passwords](docs/screenshots/browser-passwords.png) |
 | **Favourites** - a per-workspace tree with folders and a bar under the address bar, Chrome's click rules; the star adds the open page | **Passwords** - per-workspace logins; username, password, passkey and API key live in the vault, and Fill in Password is in the toolbar |
+| ![The requests of a page](docs/screenshots/browser-requests.png) | |
+| **Requests** (Ctrl+Alt+R) - what the page in front asks its servers for, from when the panel is opened: pick one to see its headers and body, and **Open in API Client** makes the same request there, its token in Auth. Kept in memory only, and forgotten when the panel closes | |
 
 ### Settings
 

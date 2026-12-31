@@ -283,16 +283,17 @@ Change Request : CR-0125
 
 ### FEAT-0258 · Devtools: chains
 
-- **State:** Pending · **Spec:** docs/tools/devtools.md
+- **State:** Completed · **Spec:** docs/tools/devtools.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** the output of one tool into the next, saved under a name.
-- [ ] Spec first
-- [ ] Which tools take and give text; a step that fails names itself
-- [ ] Test: Base64 to gzip to JSON; a saved chain
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the same in the app
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Which tools take and give text; a step that fails names itself
+- [x] Test: Base64 to gzip to JSON; a saved chain
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the same in the app
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: Base64 to gzip to JSON, a second step of the wrong kind naming itself, and the chain saved and there after a restart, without its input. Security: `chains.toml` holds a name and the steps; the input is in no tab state; a gzip that unpacks without end stops at 64 MB. Speed: run on a worker thread, one run at a time, again only when the input or a step changed.
 
 ### FEAT-0259 · Graphics: a diagram from Compose or a namespace
 

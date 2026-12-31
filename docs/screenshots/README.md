@@ -1395,3 +1395,5 @@ with `magick -colors 256 -depth 8`; every project and name is made up.
 
 `browser-requests.png`: a made-up page on the loopback address, sending to
 httpbin.
+
+`devtools-chain.png`: a made-up order, gzipped and in Base64.

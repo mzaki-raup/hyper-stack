@@ -895,7 +895,9 @@ any other activity's field - to see its value; a secret stays masked. A non-GET 
 | ![QR Code](docs/screenshots/devtools-qr.png) | ![Delimited Text](docs/screenshots/devtools-delimited.png) |
 | **QR Code** - a code for a text, a link, a Wi-Fi network, a contact, an email, an SMS, a phone number or a place, with error correction, module size and quiet zone; saved as PNG or SVG | **Delimited Text** - CSV, tab-separated or any one-character delimiter (detected, or chosen) as a table, with another delimiter, as a Markdown table or as JSON |
 | ![Format](docs/screenshots/devtools-format.png) | ![Utility toolbar](docs/screenshots/devtools-toolbar.png) |
-| **Format** - prettify or minify JSON, XML and SQL: indent of 2, 4 or a tab, SQL keywords upper, lower or as written; only white space changes, so key order and numbers stay | **Utility tabs** (2026-10-29) - every utility opens in its own tab under a toolbar row that names it and keeps the hard-right corner for an AI Assistant control; the activity's dashboard lists all twenty-two |
+| **Format** - prettify or minify JSON, XML and SQL: indent of 2, 4 or a tab, SQL keywords upper, lower or as written; only white space changes, so key order and numbers stay | **Utility tabs** (2026-10-29) - every utility opens in its own tab under a toolbar row that names it and keeps the hard-right corner for an AI Assistant control; the activity's dashboard lists all twenty-three |
+| ![Chains](docs/screenshots/devtools-chain.png) | |
+| **Chains** - the output of one tool into the next, such as Base64 to gzip to JSON: seventeen steps to order by dragging, each with the size it gave, and one that fails names itself. Saved under a name and found by Go to Anything; the input is never saved | |
 
 Also **TOML** and **XML** (check, format, convert) and **Firebase tokens**;
 keys typed into a utility are never saved. Each utility wears its own

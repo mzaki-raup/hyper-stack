@@ -992,7 +992,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Git: bisect (FEAT-0255) | Completed | |
 | Tracker: start work on an issue (FEAT-0256) | Completed | |
 | Browser: send a captured request to the API client (FEAT-0257) | Completed | |
-| Devtools: chains (FEAT-0258) | Pending | |
+| Devtools: chains (FEAT-0258) | Completed | |
 | Graphics: a diagram from Compose or a namespace (FEAT-0259) | Pending | |
 
 ### v0.39.0 — Shell comfort (`batch/v0.39.0`)

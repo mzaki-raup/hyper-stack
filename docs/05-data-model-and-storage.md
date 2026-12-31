@@ -100,6 +100,7 @@ user points a workspace at a repo's `.hyperstack/` folder:
 ├── queries/
 │   └── orders-staging/top-customers.sql   # front-matter header for metadata
 ├── snippets/*.toml
+├── chains.toml                  # Devtools chains: name and steps, never an input (FEAT-0258)
 ├── tab-groups/*.toml
 ├── layout.json                  # last layout; gitignored by default (template .gitignore written)
 └── .gitignore                   # layout.json, *.local.toml

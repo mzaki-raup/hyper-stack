@@ -751,6 +751,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
   2026-12-29). `base.join(r"C:\x")` is `C:\x`, `..` climbs, and a Linux host
   may name a file either way; `trim_start_matches('/')` stops neither. Every
   server name goes through `hs_core::storage::local_under`.
+- **A fix for one download path is not a fix for the other** (BUG-0234, 2027-01-01). BUG-0209 made a download to a file hold one block and reserve nothing; opening a remote file for editing went through `download_bytes`, which still read the whole file into a `Vec`. Its unit tests passed; the app check with a file that claims 1 TB took 17 GB of memory in a minute. Anything read whole into memory from a server has a limit of its own, checked against what arrives (`read_capped`, `EDIT_MAX`), and an app check of a size fix opens the file every way the app can.
 - **A size a server states is not a size to reserve** (BUG-0209, 2026-12-29).
   `Vec::with_capacity(size)` aborts the process when it cannot be had - no
   `Result`, every tab's work gone. Read to the end and let the buffer grow, or

@@ -911,10 +911,15 @@ impl SshTool {
         let shared = self.shared.clone();
         let waker = s.runtime.waker();
         let ok_msg = s.i18n.t_args("ssh-downloaded", &[("name", &remote)]);
+        let limit = human_size(EDIT_MAX);
+        let too_large = (s.i18n).t_args(
+            "ssh-edit-too-large",
+            &[("name", &remote), ("limit", &limit)],
+        );
         let local2 = local.clone();
         self.with_sftp(s, format!("Download {remote}"), move |sftp, h| async move {
             let r = async {
-                let bytes = download_bytes(&sftp, &remote, &h).await?;
+                let bytes = download_bytes(&sftp, &remote, &too_large, &h).await?;
                 if let Some(p) = local2.parent() {
                     std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
                 }
@@ -3940,24 +3945,47 @@ async fn upload_file(
     Ok(())
 }
 
+/// The largest remote file that opens for editing: it is held in memory
+/// on its way to the editor (BUG-0234).
+pub const EDIT_MAX: u64 = 50 * 1024 * 1024;
+
 async fn download_bytes(
     sftp: &SftpSession,
     remote: &str,
+    too_large: &str,
+    h: &hs_core::jobs::JobHandle,
+) -> Result<Vec<u8>, String> {
+    let total = sftp.metadata(remote).await.ok().and_then(|m| m.size);
+    let mut file = sftp.open(remote).await.map_err(|e| e.to_string())?;
+    read_capped(&mut file, total, EDIT_MAX, too_large, h).await
+}
+
+/// Read all `from` sends, refusing with `too_large` past `max` bytes: by
+/// the size the host gives, before anything is read, and by what arrives,
+/// since that size is only the host's word (BUG-0209, BUG-0234).
+async fn read_capped(
+    from: &mut (impl tokio::io::AsyncRead + Unpin),
+    total: Option<u64>,
+    max: u64,
+    too_large: &str,
     h: &hs_core::jobs::JobHandle,
 ) -> Result<Vec<u8>, String> {
     use tokio::io::AsyncReadExt;
-    let total = sftp.metadata(remote).await.ok().and_then(|m| m.size);
-    let mut file = sftp.open(remote).await.map_err(|e| e.to_string())?;
-    // The size is the host's word: no room is reserved from it (BUG-0209).
+    if total.is_some_and(|t| t > max) {
+        return Err(too_large.to_owned());
+    }
     let mut out = Vec::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
         if h.is_cancelled() {
             return Err("cancelled".into());
         }
-        let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
+        let n = from.read(&mut buf).await.map_err(|e| e.to_string())?;
         if n == 0 {
             break;
+        }
+        if out.len() as u64 + n as u64 > max {
+            return Err(too_large.to_owned());
         }
         out.extend_from_slice(&buf[..n]);
         h.set_progress(hs_core::jobs::Progress::Bytes {
@@ -4129,6 +4157,34 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(std::fs::read(&to).unwrap() == sent);
+    }
+
+    /// BUG-0234: a file opened for editing is held in memory, so one past
+    /// the limit is refused: by the size the host gives before a byte is
+    /// read, and by what arrives when the host gave a small size or none.
+    #[test]
+    fn a_file_over_the_limit_is_not_read_for_editing() {
+        let rt =
+            hs_core::runtime::AppRuntime::new(std::sync::Arc::new(hs_core::runtime::NoopWaker))
+                .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Kept to the end: the runtime goes with the last of it.
+        let jobs = hs_core::jobs::Jobs::new(rt);
+        jobs.spawn("t", "ssh", move |h| async move {
+            let sent = vec![7u8; 700_000];
+            let small = read_capped(&mut &sent[..90_000], Some(90_000), 100_000, "big", &h).await;
+            let claimed = read_capped(&mut &sent[..10], Some(1 << 40), 100_000, "big", &h).await;
+            let lied = read_capped(&mut sent.as_slice(), Some(10), 100_000, "big", &h).await;
+            let unsaid = read_capped(&mut sent.as_slice(), None, 100_000, "big", &h).await;
+            let _ = tx.send((small, claimed, lied, unsaid));
+            Ok(())
+        });
+        let (small, claimed, lied, unsaid) =
+            rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+        assert_eq!(small.unwrap().len(), 90_000, "a file under the limit opens");
+        assert_eq!(claimed.unwrap_err(), "big", "refused by the size given");
+        assert_eq!(lied.unwrap_err(), "big", "refused by what arrives");
+        assert_eq!(unsaid.unwrap_err(), "big", "and with no size given");
     }
 
     /// CR-0111: the toolbar's unlock and the palette's command ask

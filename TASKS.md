@@ -1205,7 +1205,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: a sparse file on the bench host; a large download
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App check is open: no bench host on this machine now. Read for security and speed (2026-12-29): a download holds one block at a time. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** **failed for a file opened for editing.** A double-click on a file that claims 1 TB did not end the app at once, but its download is read whole into memory (`download_bytes`): the app took over 17 GB in about a minute and was stopped by hand. Filed as BUG-0234. A plain download to a file was not tried.
+- **Notes:** the App check is open: no bench host on this machine now. Read for security and speed (2026-12-29): a download holds one block at a time. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** **failed for a file opened for editing.** A double-click on a file that claims 1 TB did not end the app at once, but its download is read whole into memory (`download_bytes`): the app took over 17 GB in about a minute and was stopped by hand. Filed as BUG-0234. A plain download to a file was not tried. **2027-01-02:** the file that claims 1 TB was seen refused under BUG-0234. Still open: a large download to a file, which starts from a menu and a native save dialog the window helper cannot use.
 
 ### BUG-0210 · Service clients: an API key follows a redirect to another host
 
@@ -1222,16 +1222,16 @@ Change Request : CR-0125
 
 ### BUG-0211 · Analytics: Superset SQL Lab checks only the first word
 
-- **State:** In-Progress · **Spec:** docs/tools/analytics.md
+- **State:** Completed · **Spec:** docs/tools/analytics.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. `WITH d AS (DELETE …)` and `EXPLAIN ANALYZE DELETE …` pass as reads.
 - [x] A changing verb anywhere outside strings and names is refused
 - [x] Test: both statements, and a read that has such a word in a string
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: SQL Lab, if a Superset is on the bench
+- [x] App: SQL Lab, if a Superset is on the bench
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** no Superset on this machine now, so the App check is open. Read for security and speed (2026-12-29): the statement is read once, when it is sent. **2027-01-02:** the bench has a Superset, but its container had stopped and could not be started: the bench's disk was read-only again. Still open.
+- **Notes:** no Superset on this machine now, so the App check is open. Read for security and speed (2026-12-29): the statement is read once, when it is sent. **2027-01-02:** the bench has a Superset, but its container had stopped and could not be started: the bench's disk was read-only again. **App, 2027-01-02 (debug build of v0.202.3, scratch data folder, the bench's Superset 4.1.1, database Bench Sales):** `WITH d AS (DELETE FROM sales RETURNING 1) SELECT count(*) FROM d` and `EXPLAIN ANALYZE DELETE FROM sales` were each refused with "SQL Lab here only reads, and this statement has DELETE." and not sent; `SELECT 'delete' AS w, count(*) AS n FROM sales` ran and gave 400, the table's whole count.
 
 ### BUG-0212 · Small gaps found by the review
 

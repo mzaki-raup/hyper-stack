@@ -204,6 +204,20 @@ Change Request : CR-0125
 
 ---
 
+### BUG-0237 · Tests: the Editor's local-history test can count a file still being written
+
+- **State:** Completed · **Spec:** none (a test only)
+- **Source:** the release run on the BUG-0234 merge, 2027-01-01: `editor_tests::an_earlier_version_is_restored_as_one_undo_step` read `["", "one\ntwo\n"]`
+- **Scope:** Small. The test waited for two files in the history folder; a version is written under a temporary name and renamed, and that file counted as the second. The app is right. The owner agreed to the change of the test, 2027-01-01.
+- [x] The test waits for the two saved texts
+- [x] Test: the editor tests, several times over — 2027-01-01: five runs, 5 of 5 each
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: none, no code of the app changed
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** the cause is read from the failed run's log and from `LocalHistory::add`; the failure was not made to happen here. The gate also took a patch bump of `zbus` (5.19.3) for RUSTSEC-2026-0752, published the same day: a Linux-only dependency, not in the Windows build.
+
+---
+
 ### BUG-0233 · Tests: the tracker's Start Work test can click its status dropdown too early
 
 - **State:** Completed · **Spec:** none (a test only)

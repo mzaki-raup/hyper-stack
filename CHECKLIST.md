@@ -908,7 +908,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | In-Progress | |
 | SFTP: a file that claims a huge size ends the app (BUG-0209) | In-Progress | its app check failed for a file opened for editing: BUG-0234 |
 | Service clients: an API key follows a redirect to another host (BUG-0210) | Completed | |
-| Analytics: Superset SQL Lab checks only the first word (BUG-0211) | In-Progress | |
+| Analytics: Superset SQL Lab checks only the first word (BUG-0211) | Completed | |
 | Small gaps found by the review (BUG-0212) | Completed | |
 | Shell: the notifications panel hides all but one entry (BUG-0222) | Completed | |
 | Git: a repository's own filter commands run without a question (BUG-0221) | Completed | Moved to task batch v0.41.0 |

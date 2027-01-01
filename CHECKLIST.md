@@ -897,7 +897,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | Database: a write can pass as a read on a read-only connection (BUG-0199) | Completed | checked on the bench's PostgreSQL, MySQL and SQL Server, 2027-01-01 |
-| Git: a saved token is given to any host (BUG-0200) | In-Progress | |
+| Git: a saved token is given to any host (BUG-0200) | Completed | |
 | Git: Discard and Delete treat a file name as a pattern (BUG-0201) | Completed | checked in the app, 2027-01-01 |
 | Git: opening a folder can run a command from its .git/config (BUG-0202) | Completed | checked in the app, 2027-01-01 |
 | SFTP and S3: a name from the server can write outside its folder (BUG-0203) | In-Progress | |
@@ -907,9 +907,9 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | In-Progress | |
 | Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | In-Progress | |
 | SFTP: a file that claims a huge size ends the app (BUG-0209) | In-Progress | its app check failed for a file opened for editing: BUG-0234 |
-| Service clients: an API key follows a redirect to another host (BUG-0210) | In-Progress | |
+| Service clients: an API key follows a redirect to another host (BUG-0210) | Completed | |
 | Analytics: Superset SQL Lab checks only the first word (BUG-0211) | In-Progress | |
-| Small gaps found by the review (BUG-0212) | In-Progress | |
+| Small gaps found by the review (BUG-0212) | Completed | |
 | Shell: the notifications panel hides all but one entry (BUG-0222) | Completed | |
 | Git: a repository's own filter commands run without a question (BUG-0221) | Completed | Moved to task batch v0.41.0 |
 

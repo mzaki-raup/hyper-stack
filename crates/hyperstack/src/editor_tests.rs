@@ -470,7 +470,11 @@ fn an_earlier_version_is_restored_as_one_undo_step() {
     b.type_at_start("X");
     b.command("file.save");
     assert_eq!(disk(), "Xone\ntwo\n");
-    b.until("two versions", |b| b.kept().len() == 2);
+    // Not a count of files: a version is written under another name
+    // first, and that file counts as one while it is there (BUG-0237).
+    b.until("two versions", |b| {
+        b.kept() == ["Xone\ntwo\n", "one\ntwo\n"]
+    });
     assert_eq!(b.kept(), ["Xone\ntwo\n", "one\ntwo\n"]);
 
     b.command("editor.local_history");

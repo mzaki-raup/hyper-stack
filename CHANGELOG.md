@@ -11,6 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Security: `zbus` 5.19.2 to 5.19.3 for RUSTSEC-2026-0752 (a deadlock in D-Bus services). It is a Linux-only dependency of the accessibility layer and is not in the Windows build, so no released version was affected.
+- Fixed: tests - the Editor's local-history test waits for the two saved texts, not for two files, which a version still being written could stand in for (BUG-0237).
 - Fixed: SSH - a remote file over 50 MB is no longer opened for editing, which read it whole into memory; it is refused with the limit, and Download saves it (BUG-0234).
 
 ## 0.202.2 — 2026-12-31

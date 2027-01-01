@@ -108,7 +108,10 @@ impl CompareDialog {
     ) -> bool {
         self.follow(s, provider, [product, server]);
         let mut open = true;
-        let modal = egui::Modal::new(egui::Id::new("email-compare")).show(ctx, |ui| {
+        self.view.take(s);
+        // A modal of its own for each height it has (BUG-0236).
+        let tall = self.view.has_table();
+        let modal = egui::Modal::new(egui::Id::new(("email-compare", tall))).show(ctx, |ui| {
             ui.set_width(WIDTH.min(ctx.content_rect().width() - 80.0));
             ui.heading(s.t("email-compare-title"));
             ui.add_space(form::ROW_GAP);
@@ -136,22 +139,26 @@ impl CompareDialog {
                 });
             });
             ui.add_space(form::PANE_GAP);
-            ui.allocate_ui(egui::vec2(ui.available_width(), HEIGHT), |ui| {
-                ui.set_min_height(HEIGHT);
-                if let Some(e) = &self.error {
-                    form::note(ui, theme, ph::WARNING, e);
-                } else if self.others.is_empty() {
-                    form::hint(ui, theme, &s.t("email-compare-alone"));
-                } else if self.with.is_none() {
-                    form::hint(ui, theme, &s.t("email-compare-hint"));
-                } else if self.view.is_empty() {
-                    form::centred_row(ui, |ui| {
-                        ui.spinner();
-                        ui.label(s.t("email-reading"));
-                    });
-                }
+            if let Some(e) = &self.error {
+                form::note(ui, theme, ph::WARNING, e);
+            } else if self.others.is_empty() {
+                form::hint(ui, theme, &s.t("email-compare-alone"));
+            } else if self.with.is_none() {
+                form::hint(ui, theme, &s.t("email-compare-hint"));
+            } else if self.view.is_empty() {
+                form::centred_row(ui, |ui| {
+                    ui.spinner();
+                    ui.label(s.t("email-reading"));
+                });
+            }
+            if tall {
+                ui.allocate_ui(egui::vec2(ui.available_width(), HEIGHT), |ui| {
+                    ui.set_min_height(HEIGHT);
+                    self.view.show(ui, s, theme);
+                });
+            } else {
                 self.view.show(ui, s, theme);
-            });
+            }
             ui.add_space(form::ROW_GAP);
             hs_ui::dialog::button_row(ui, |ui| {
                 if form::button(ui, theme, ph::X, &s.t("close")).clicked() {

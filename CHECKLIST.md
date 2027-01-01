@@ -1026,5 +1026,5 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Tests: the tracker's Start Work test can click its status dropdown too early (BUG-0233) | Completed | |
 | Tests: the Editor's local-history test can count a file still being written (BUG-0237) | Completed | |
 | SFTP: a huge file opened for editing takes all the memory (BUG-0234) | Completed | 50 MB, the owner's choice; checked on the bench's SSH host, 2027-01-01 |
-| Database: a statement that is only an executable comment does nothing, and says nothing (BUG-0235) | Pending | |
-| Compare dialogs open at full height before anything is chosen (BUG-0236) | Pending | |
+| Database: a statement that is only an executable comment does nothing, and says nothing (BUG-0235) | In-Progress | Fixed and gated; the read-only refusal seen on MySQL 8.4.13; the writable run waits for the bench |
+| Compare dialogs open at full height before anything is chosen (BUG-0236) | In-Progress | Fixed and gated; Email seen in the app; NoSQL waits for the bench |

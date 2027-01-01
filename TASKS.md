@@ -179,28 +179,30 @@ Change Request : CR-0125
 
 ### BUG-0235 · Database: a statement that is only an executable comment does nothing, and says nothing
 
-- **State:** Pending · **Spec:** docs/tools/database.md
+- **State:** In-Progress · **Spec:** docs/tools/database.md
 - **Source:** BUG-0199's app check, 2027-01-01
 - **Scope:** Low. On MySQL, Run on `/*!50000 CREATE TABLE t (x int) */` showed no result, no error and no audit line, and no table was made. Seen on a read-only connection; the cause is not read in the code yet, and a writable connection was not tried.
-- [ ] Found: where the statement is dropped
-- [ ] It is run or refused like any other statement, and the result says which
-- [ ] Test: one for the read-only and one for the writable connection
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Found: where the statement is dropped
+- [x] It is run or refused like any other statement, and the result says which
+- [x] Test: one for the read-only and one for the writable connection
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: on the bench's MySQL
-- [ ] Docs: spec · CHANGELOG · GOTCHAS
+- [x] Docs: spec · CHANGELOG · GOTCHAS
+- **Notes:** Found in `tool_db::sql::split_chunk`: a piece with no token outside comments is not a statement, and the splitter read a comment that MySQL runs as a plain comment, though the classifier has read into it since BUG-0199. So the statement never reached the guard or the server, on a read-only and a writable connection alike. The splitter now reads such a comment as the classifier does, on MySQL only. Test: `a_comment_that_mysql_runs_is_a_statement_of_its_own` failed before the change (no statement) and passes after; it covers both connections at the point they share, that the statement exists and is classed as a schema change, which a read-only connection refuses and a writable one sends. No test runs it on a live server. App, 2027-01-01, MySQL 8.4.13 on the bench: on a read-only connection Run now shows "Refused: this connection is read-only, and the statement writes (Schema change)". On a writable connection the run ended in "connection closed": the bench server's disk went read-only during the check and its containers stopped answering, so that half is not checked and the box stays open. Security: the statement goes through the same read-only and protected-environment guard and the same audit line as any other; nothing new is trusted. Speed: one more pass of the tokenizer per statement when a script is split, on MySQL only, not in a draw function.
 
 ---
 
 ### BUG-0236 · Compare dialogs open at full height before anything is chosen
 
-- **State:** Pending · **Spec:** .claude/rules/ui.md (a dialog is as tall as what it shows)
+- **State:** In-Progress · **Spec:** .claude/rules/ui.md (a dialog is as tall as what it shows)
 - **Source:** the app checks of FEAT-0236 and FEAT-0241, 2027-01-01
 - **Scope:** Low, a look. Compare Messages and Compare Documents open as a tall empty box with one row in it; the table's header band also stops a few pixels short of the dialog's right edge.
-- [ ] The dialog is as tall as its content, before and after a choice
-- [ ] Test: its height with nothing chosen
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The dialog is as tall as its content, before and after a choice
+- [x] Test: its height with nothing chosen
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: Email and NoSQL
-- [ ] Docs: CHANGELOG
+- [x] Docs: CHANGELOG
+- **Notes:** Both dialogs gave the table its 400 px whatever the view held. They now take that height only while the view lists differences (`DiffView::has_table`), and each height has a modal of its own, since a modal remembers its size. Test: `only_a_list_of_differences_takes_the_table_s_room` (nothing chosen, the two the same, differences); it tests the rule the dialogs follow, not a drawn dialog's pixels, which the app check covers. App, 2027-01-01, Email against a local stand-in for Mailpit with three mails (the bench's Mailpit could not take mail): Compare opens as a heading, the dropdown, one hint and Close; it grows to the table when the other mail differs, with the header band out to the dialog's right margin; it is short again with "Nothing differs" for a mail that is the same. NoSQL not seen: the bench's MongoDB did not answer, so the box stays open. Security: nothing read or stored changes. Speed: `has_table` is a field test per frame; the comparing stays off the UI thread.
 
 ---
 

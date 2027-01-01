@@ -206,6 +206,20 @@ Change Request : CR-0125
 
 ---
 
+### BUG-0238 · Tests: the Editor's local-history test still reads a version's temporary file
+
+- **State:** Completed · **Spec:** none (a test only)
+- **Source:** the release run on the BUG-0235 and BUG-0236 merge, 2027-01-01: the same test read `["", "one\ntwo\n"]` again, after BUG-0237
+- **Scope:** Small. The test's helper read every file in the history folder, the temporary file of a version being written too: its text met the wait, and the read after it found the file renamed away and got an empty text. The helper leaves out names that start with a dot. The app is right. The owner agreed to the change of the test, 2027-01-01.
+- [x] The helper leaves the temporary files out
+- [x] Test: the editor tests, many times over — 2027-01-01: forty runs, none failed
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: none, no code of the app changed
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** made to happen here before the change: 1 failure in 12 runs of the editor tests.
+
+---
+
 ### BUG-0237 · Tests: the Editor's local-history test can count a file still being written
 
 - **State:** Completed · **Spec:** none (a test only)

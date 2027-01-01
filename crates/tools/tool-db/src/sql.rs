@@ -335,7 +335,8 @@ fn split_chunk(
     let mut k = 0;
     let finish = |out: &mut Vec<Statement>, a: usize, b: usize| {
         let s = chunk[a..b].trim();
-        if !s.is_empty() && !tokenize(s, engine).is_empty() {
+        // What a comment that MySQL runs holds is a statement (BUG-0235).
+        if !s.is_empty() && !tokens(s, engine, engine == Engine::Mysql).is_empty() {
             let lead = chunk[a..b].len() - chunk[a..b].trim_start().len();
             out.push(Statement {
                 text: s.to_string(),
@@ -859,6 +860,23 @@ mod tests {
                 "select 3"
             ]
         );
+    }
+
+    /// A statement that is only a comment MySQL runs is a statement
+    /// (BUG-0235): it was dropped as a comment, so Run did nothing.
+    #[test]
+    fn a_comment_that_mysql_runs_is_a_statement_of_its_own() {
+        let sql = "/*!50000 CREATE TABLE t (x int) */";
+        assert_eq!(texts(sql, Engine::Mysql), vec![sql]);
+        // What a read-only connection refuses, and a writable one sends.
+        assert_eq!(classify(sql, Engine::Mysql).class, Class::Ddl);
+        assert_eq!(
+            texts("select 1; /*M! drop table t */; select 2", Engine::Mysql).len(),
+            3
+        );
+        // A comment that holds nothing to run, and any comment elsewhere.
+        assert!(texts("/*!50000 */; /* note */", Engine::Mysql).is_empty());
+        assert!(texts(sql, Engine::Postgres).is_empty());
     }
 
     #[test]

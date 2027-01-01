@@ -58,7 +58,12 @@ impl CompareDialog {
     /// Whether it stays open.
     pub(crate) fn show(&mut self, ctx: &egui::Context, s: &Services, theme: &Theme) -> bool {
         let mut open = true;
-        let modal = egui::Modal::new(egui::Id::new("nosql-compare")).show(ctx, |ui| {
+        self.view.take(s);
+        // A modal of its own for each height it has (BUG-0236).
+        let tall = self.view.has_table();
+        let pasting = self.with == Some(With::Pasted);
+        let id = egui::Id::new(("nosql-compare", tall, pasting));
+        let modal = egui::Modal::new(id).show(ctx, |ui| {
             ui.set_width(WIDTH.min(ctx.content_rect().width() - 80.0));
             ui.heading(s.t("nosql-compare-title"));
             ui.add_space(form::ROW_GAP);
@@ -107,23 +112,27 @@ impl CompareDialog {
                 ui.add_space(form::PANE_GAP);
             }
             self.follow(s, title);
-            let left = if self.with == Some(With::Pasted) {
-                HEIGHT - 150.0
+            if self.view.is_empty() {
+                let key = if self.with == Some(With::Pasted) && !self.pasted.trim().is_empty() {
+                    "nosql-compare-bad"
+                } else {
+                    "nosql-compare-hint"
+                };
+                form::hint(ui, theme, &s.t(key));
+            }
+            if tall {
+                let left = if self.with == Some(With::Pasted) {
+                    HEIGHT - 150.0
+                } else {
+                    HEIGHT
+                };
+                ui.allocate_ui(egui::vec2(ui.available_width(), left), |ui| {
+                    ui.set_min_height(left);
+                    self.view.show(ui, s, theme);
+                });
             } else {
-                HEIGHT
-            };
-            ui.allocate_ui(egui::vec2(ui.available_width(), left), |ui| {
-                ui.set_min_height(left);
-                if self.view.is_empty() {
-                    let key = if self.with == Some(With::Pasted) && !self.pasted.trim().is_empty() {
-                        "nosql-compare-bad"
-                    } else {
-                        "nosql-compare-hint"
-                    };
-                    form::hint(ui, theme, &s.t(key));
-                }
                 self.view.show(ui, s, theme);
-            });
+            }
             ui.add_space(form::ROW_GAP);
             hs_ui::dialog::button_row(ui, |ui| {
                 if form::button(ui, theme, ph::X, &s.t("close")).clicked() {

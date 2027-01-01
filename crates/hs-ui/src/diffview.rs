@@ -59,7 +59,16 @@ impl DiffView {
         *self = DiffView::default();
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    /// Whether the table of differences is drawn. Only then does a dialog
+    /// give the view its full height: before a choice, while it compares
+    /// and when the two are the same it is a line of text (BUG-0236).
+    /// [`Self::take`] first, so the frame the answer comes in counts.
+    pub fn has_table(&self) -> bool {
+        self.done.as_ref().is_some_and(|d| !d.is_same())
+    }
+
+    /// Take the comparison when it has come back.
+    pub fn take(&mut self, s: &Services) {
         if let Some(r) = self.coming.as_ref().and_then(Offload::take) {
             self.rows = r
                 .rows
@@ -77,6 +86,10 @@ impl DiffView {
             self.done = Some(r);
             self.coming = None;
         }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+        self.take(s);
         let Some(done) = &self.done else {
             if self.coming.is_some() {
                 form::centred_row(ui, |ui| {
@@ -152,5 +165,26 @@ impl DiffView {
                 ui.add_space(form::ROW_GAP);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BUG-0236: the Compare dialogs held the table's height with nothing
+    /// to show in it.
+    #[test]
+    fn only_a_list_of_differences_takes_the_table_s_room() {
+        let mut v = DiffView::default();
+        assert!(!v.has_table(), "nothing chosen");
+        v.done = Some(Report::default());
+        assert!(!v.has_table(), "the two are the same");
+        let side = |text: &str| Side {
+            facts: Vec::new(),
+            text: Some(text.into()),
+        };
+        v.done = Some(fielddiff::compare(&side("a"), &side("b")));
+        assert!(v.has_table());
     }
 }

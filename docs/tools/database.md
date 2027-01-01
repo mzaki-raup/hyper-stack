@@ -263,7 +263,10 @@ What exists, and where it differs from the sections above:
   (strings, `E''`, `$tag$` bodies, quoted identifiers, `#`/`--`/nested
   `/* */` comments), splitting on `;`, MySQL `DELIMITER`, `GO` lines and
   `BEGIN … END` bodies of triggers and routines. The classifier is written
-  on that tokenizer, not on `sqlparser` (see docs/06 §4).
+  on that tokenizer, not on `sqlparser` (see docs/06 §4). A script that is
+  only comments has no statement, but on MySQL what a comment that the
+  server runs holds (`/*! … */`, `/*M! … */`) is one: it is classified, and
+  run or refused, like any other (BUG-0235).
 - **Schema browser**: schemas › Tables/Views/Functions/Sequences (by engine)
   › columns with PK/NOT NULL/FK badges and an Indexes branch, loaded per
   level; filter box; refresh; double-click a table or view to run

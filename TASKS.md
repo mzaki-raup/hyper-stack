@@ -711,7 +711,7 @@ Change Request : CR-0125
 
 ---
 
-## v0.35.0 — In-Progress
+## v0.35.0 — Done 2027-01-02
 
 > Quick wins. Small and separate items. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 

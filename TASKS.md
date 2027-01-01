@@ -1069,16 +1069,16 @@ Change Request : CR-0125
 
 ### BUG-0200 · Git: a saved token is given to any host
 
-- **State:** In-Progress · **Spec:** docs/tools/git-activity.md, docs/06-security.md
+- **State:** Completed · **Spec:** docs/tools/git-activity.md, docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. The credential helper of a fetch, pull, push or clone answers for every host, so Fetch (`--all`) hands a GitHub token to any other remote that asks for a sign-in.
 - [x] The helper is set for the credential's own address only (`credential.<url>.helper`)
 - [x] Test: `git credential fill` answers for the host and not for another
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: fetch a repository with two HTTP remotes on the bench
+- [x] App: fetch a repository with two HTTP remotes on the bench
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** no HTTP remotes on this machine now, so the App check is open; the test asks git itself. Read for security and speed (2026-12-29): the token is only in the helper's environment, as before.
+- **Notes:** no HTTP remotes on this machine now, so the App check is open; the test asks git itself. Read for security and speed (2026-12-29): the token is only in the helper's environment, as before. **App, 2027-01-02 (debug build of v0.202.3, scratch data folder):** Fetch on a repository with two HTTP remotes, the saved token's address being the first: the first server was sent the token after it asked for a sign-in, the second was sent no sign-in at all, and the app showed "could not read Username … terminal prompts disabled" for it. The two servers were local stand-ins that ask for a sign-in and record what they are sent, not the bench's Forgejo: the bench's disk was read-only again that day.
 
 ### BUG-0201 · Git: Discard and Delete treat a file name as a pattern
 
@@ -1209,16 +1209,16 @@ Change Request : CR-0125
 
 ### BUG-0210 · Service clients: an API key follows a redirect to another host
 
-- **State:** In-Progress · **Spec:** docs/06-security.md
+- **State:** Completed · **Spec:** docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. Only `Authorization` and cookies are taken off by the HTTP library; `X-Api-Key`, `PRIVATE-TOKEN`, `X-Redmine-API-Key`, `api-key` and `X-ClickHouse-Key` are sent on.
 - [x] One redirect rule for the shared client, Qdrant and ClickHouse: stop where scheme, host or port changes, and say so
 - [x] Test: a server that redirects to another port: the second never sees the key; one on the same host is followed
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a redirecting address
+- [x] App: a redirecting address
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App check is open; the test uses two servers on two ports. Read for security and speed (2026-12-29): one more request only where a server redirects.
+- **Notes:** the App check is open; the test uses two servers on two ports. Read for security and speed (2026-12-29): one more request only where a server redirects. **App, 2027-01-02 (debug build of v0.202.3, scratch data folder):** a Metabase connection with an API key, its address a local server that sends every request on to another port: the first server saw the key on each request after the sign-in-free first one, the second saw the four reads and the key on none of them. Both were local stand-ins that record what they are sent. The pane then shows an empty server, as the second one answered `{}`.
 
 ### BUG-0211 · Analytics: Superset SQL Lab checks only the first word
 
@@ -1231,20 +1231,20 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: SQL Lab, if a Superset is on the bench
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** no Superset on this machine now, so the App check is open. Read for security and speed (2026-12-29): the statement is read once, when it is sent.
+- **Notes:** no Superset on this machine now, so the App check is open. Read for security and speed (2026-12-29): the statement is read once, when it is sent. **2027-01-02:** the bench has a Superset, but its container had stopped and could not be started: the bench's disk was read-only again. Still open.
 
 ### BUG-0212 · Small gaps found by the review
 
-- **State:** In-Progress · **Spec:** docs/06-security.md, docs/tools/nosql.md, docs/tools/redis.md
+- **State:** Completed · **Spec:** docs/06-security.md, docs/tools/nosql.md, docs/tools/redis.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Low. A changed SSH host key of another type reads as a first connection; Print of a Markdown preview runs the file's own script; `urldecode` in the API client panics on a cut character; CouchDB database and Qdrant collection names are not encoded; the MongoDB, Qdrant, CouchDB and Redis sessions do not check their own `read_only`; Redis `EVAL` skips the typed confirmation.
 - [x] Each of the six
 - [x] Test: one for each
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: the host key question, Print, and `EVAL` on an unlocked protected tab
+- [x] App: the host key question, Print, and `EVAL` on an unlocked protected tab
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): `EVAL` asks first. The host key question and Print are covered by the tests only. Read for security and speed (2026-12-29): nothing for a frame but one flag. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** the host key question: with a stored key of another type for the same host, connecting asked "Host Key Changed", not "New Host Key". Still open: Print.
+- **Notes:** in the app (2026-12-29): `EVAL` asks first. The host key question and Print are covered by the tests only. Read for security and speed (2026-12-29): nothing for a frame but one flag. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** the host key question: with a stored key of another type for the same host, connecting asked "Host Key Changed", not "New Host Key". Still open: Print. **App, 2027-01-02 (debug build of v0.202.3, scratch data folder):** Print of a Markdown preview whose file holds a `<script>`, an `<img onerror>` and a `javascript:` link: in the page written under `tmp/` the script and the image are escaped text, the link leads to `#`, and the only script is the app's own Mermaid loader.
 
 ### BUG-0222 · Shell: the notifications panel hides all but one entry
 

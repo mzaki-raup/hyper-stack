@@ -449,7 +449,9 @@ impl Bench {
             for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                 if e.path().is_dir() {
                     walk(&e.path(), out);
-                } else {
+                // A version still being written has a name of its own,
+                // and is gone by the time it is read (BUG-0238).
+                } else if !e.file_name().to_string_lossy().starts_with('.') {
                     out.push(std::fs::read_to_string(e.path()).unwrap_or_default());
                 }
             }

@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- **Tests:** the Editor's local-history test no longer reads the temporary file of a version still being written, which failed a release run (BUG-0238).
 - **Database:** on MySQL, a statement that is only a comment the server runs (`/*!50000 CREATE TABLE … */`) is now run, or refused on a read-only connection, like any other statement; Run did nothing and said nothing before (BUG-0235).
 - **Email, NoSQL:** Compare Messages and Compare Documents open as tall as what they show, and take the table's height only when there are differences to list (BUG-0236).
 

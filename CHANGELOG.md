@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- **Editor:** tests that the debug console keeps no more than its 5,000 lines and that a tab behind another still takes its program's output (BUG-0220).
 
 ## 0.202.5 — 2027-01-02
 

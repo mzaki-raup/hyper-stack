@@ -1037,7 +1037,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| API Client: a deleted request leaves its secrets in the vault (BUG-0231) | In-Progress | fixed with tests; the delete is only in a right-click menu, so it was run as a UI test; the App box waits for a check by hand |
-| Editor: rename, long lines and debugger output (BUG-0220) | In-Progress | |
-| API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | In-Progress | |
+| API Client: a deleted request leaves its secrets in the vault (BUG-0231) | Completed | fixed with tests; checked in the app, 2027-01-02: the token left the vault after the Undo time |
+| Editor: rename, long lines and debugger output (BUG-0220) | Completed | tests for the debugger's output added and checked in the app with debugpy, 2027-01-02 |
+| API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | Completed | the popup's clipboard checked in the app, 2027-01-02 |
 | Editor: tree-sitter highlighting for thirteen languages (FEAT-0216) | In-Progress | Built and checked on Windows; the other languages keep `syntect`. Not compiled on Linux or macOS |

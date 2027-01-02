@@ -900,13 +900,13 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Git: a saved token is given to any host (BUG-0200) | Completed | |
 | Git: Discard and Delete treat a file name as a pattern (BUG-0201) | Completed | checked in the app, 2027-01-01 |
 | Git: opening a folder can run a command from its .git/config (BUG-0202) | Completed | checked in the app, 2027-01-01 |
-| SFTP and S3: a name from the server can write outside its folder (BUG-0203) | In-Progress | |
-| S3 and SSH: Read-Only on a connection does nothing (BUG-0204) | In-Progress | |
+| SFTP and S3: a name from the server can write outside its folder (BUG-0203) | Completed | checked in the app, 2027-01-02 |
+| S3 and SSH: Read-Only on a connection does nothing (BUG-0204) | Completed | checked in the app, 2027-01-02 |
 | API: a typed password or token is saved in plain text (BUG-0205) | Completed | |
-| Database and Containers: a confirmed write does not ask the guard again (BUG-0206) | In-Progress | |
+| Database and Containers: a confirmed write does not ask the guard again (BUG-0206) | Completed | checked in the app, 2027-01-02 |
 | API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | In-Progress | |
-| Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | In-Progress | |
-| SFTP: a file that claims a huge size ends the app (BUG-0209) | In-Progress | its app check failed for a file opened for editing: BUG-0234 |
+| Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | Completed | checked in the app, 2027-01-02 |
+| SFTP: a file that claims a huge size ends the app (BUG-0209) | Completed | checked in the app, 2027-01-02; a file opened for editing was BUG-0234 |
 | Service clients: an API key follows a redirect to another host (BUG-0210) | Completed | |
 | Analytics: Superset SQL Lab checks only the first word (BUG-0211) | Completed | |
 | Small gaps found by the review (BUG-0212) | Completed | |
@@ -1029,3 +1029,10 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | SFTP: a huge file opened for editing takes all the memory (BUG-0234) | Completed | 50 MB, the owner's choice; checked on the bench's SSH host, 2027-01-01 |
 | Database: a statement that is only an executable comment does nothing, and says nothing (BUG-0235) | Completed | Seen on the bench's MySQL 8.4.13, read-only and writable, 2027-01-01 |
 | Compare dialogs open at full height before anything is chosen (BUG-0236) | Completed | Email on a stand-in for Mailpit, NoSQL on the bench's MongoDB, 2027-01-01 |
+
+### v0.41.2 — Seen beside the app checks of v0.31.1
+
+| Item | State | Notes |
+|---|---|---|
+| S3: the toolbar's Presigned URL and Delete take no click (BUG-0239) | Pending | |
+| Containers: a write refused after its question says nothing (BUG-0240) | Pending | |

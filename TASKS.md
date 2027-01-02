@@ -158,6 +158,39 @@ Change Request : CR-0125
 
 ---
 
+## v0.41.2 — Planned
+
+> Filed 2027-01-02: two things seen beside the app checks of v0.31.1.
+
+### BUG-0239 · S3: the toolbar's Presigned URL and Delete take no click
+
+- **State:** Pending · **Spec:** docs/tools/s3.md
+- **Source:** BUG-0204's app check, 2027-01-02
+- **Scope:** Medium. With an object selected, on a writable and on a read-only S3 connection, the toolbar's Presigned URL and Delete buttons are drawn enabled but take no hover and no click at the default window size (about 1310 px wide, the preview column open, the toolbar on two rows). Upload, Download, New Folder and Edit beside them work, and so do the palette's S3: Presigned URL and S3: Delete.
+- [ ] Find what takes the pointer over the two buttons (they are the last before the AI Assistant's hard-right corner)
+- [ ] Both buttons take hover and click at the default size and at a narrow window
+- [ ] Test: a click on each button opens its dialog, with the toolbar on one row and on two
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — both buttons on an S3 connection, and the same toolbar corner in another activity
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** seen by real mouse input in the debug build of v0.202.4: Edit lights up under the pointer, Presigned URL and Delete do not. The cause was not looked for; the hard-right corner is a guess from where the buttons sit. Whether other activities' toolbars do the same was not tried.
+
+---
+
+### BUG-0240 · Containers: a write refused after its question says nothing
+
+- **State:** Pending · **Spec:** docs/tools/containers.md, docs/06-security.md
+- **Source:** BUG-0206's app check, 2027-01-02
+- **Scope:** Small. When the guard refuses a confirmed write in the Containers list (Remove, after the environment became protected under the open question), the question closes and the screen shows nothing: the reason goes to `last_output`, which is drawn in the Compose and Swarm views only. The write is refused and the audit log has it; the user is not told.
+- [ ] A refusal is a toast where the action was started, in every view
+- [ ] Test: a write refused after its question leaves an error toast
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Remove on a container, the environment switched to a protected one under the question
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Database says "Refused: … is a protected environment …" for the same case; Containers should read the same.
+
+---
+
 ## v0.41.1 — Done 2027-01-01
 
 > Filed 2026-12-31: the release run for BUG-0232 failed on this test, so that fix has not shipped yet.
@@ -1109,7 +1142,7 @@ Change Request : CR-0125
 
 ### BUG-0203 · SFTP and S3: a name from the server can write outside its folder
 
-- **State:** In-Progress · **Spec:** docs/tools/ssh-sftp.md, docs/tools/s3.md
+- **State:** Completed · **Spec:** docs/tools/ssh-sftp.md, docs/tools/s3.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. A file on a Linux host may be named `C:\…` or `..\..\x`, and an S3 key may hold the same; on Windows, copying a folder, Open in Editor and Sync Down then write there.
@@ -1117,13 +1150,13 @@ Change Request : CR-0125
 - [x] SFTP folder copy and Open in Editor, S3 Open in Editor and Sync Down use it; a refused name is an error the user sees
 - [x] Test: each kind of bad name; a good one with spaces and other scripts passes
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a folder with such a file on the bench host
+- [x] App: a folder with such a file on the bench host
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App check is open for SFTP: no bench host on this machine now. Read for security and speed (2026-12-29): the check is on the name alone, before any file is made. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** SFTP, the bench's SSH host: a double-click on files named `..\..\hs-escaped.txt` and `C:\hs-escaped.txt` was refused with "cannot be a file name on this computer", and nothing was written. Still open: copying a folder and Sync Down (right-click menus), and S3.
+- **Notes:** the App check is open for SFTP: no bench host on this machine now. Read for security and speed (2026-12-29): the check is on the name alone, before any file is made. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** SFTP, the bench's SSH host: a double-click on files named `..\..\hs-escaped.txt` and `C:\hs-escaped.txt` was refused with "cannot be a file name on this computer", and nothing was written. Still open: copying a folder and Sync Down (right-click menus), and S3. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** SFTP: Copy on a folder holding a file named `C:\hs-escaped.txt` was refused ("cannot be a file name on this computer, so nothing was saved under it") and no such file was made. S3: Open in Editor on the keys `C:\hs-escaped-s3.txt`, `NUL` and `dir\hs-sep-s3.txt` was refused the same way, by a double-click and by Edit; Sync With a Folder, Prefix to Folder, on the prefix holding them wrote `good name.txt` alone, said the other three were refused, one toast each, and nothing was written outside the chosen folder. MinIO does not take a key with `..\`, so that name was not tried on S3.
 
 ### BUG-0204 · S3 and SSH: Read-Only on a connection does nothing
 
-- **State:** In-Progress · **Spec:** docs/tools/s3.md, docs/tools/ssh-sftp.md, docs/06-security.md
+- **State:** Completed · **Spec:** docs/tools/s3.md, docs/tools/ssh-sftp.md, docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. The box is on the form, but both activities ask only the environment. S3 also signs an upload address (presigned PUT) while the tab is locked.
@@ -1131,9 +1164,9 @@ Change Request : CR-0125
 - [x] A presigned PUT is a write
 - [x] Test: every write verb is refused on a read-only connection and recorded
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: upload, delete, rename and a presigned PUT on a read-only S3 and SFTP
+- [x] App: upload, delete, rename and a presigned PUT on a read-only S3 and SFTP
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): Delete and New Folder on a read-only S3 connection were refused and its server saw no write. Upload, rename, a presigned PUT and SFTP are covered by the tests only. Read for security and speed (2026-12-29): the guard sits where the write is sent. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** SFTP on a read-only SSH host: New Folder and New File were refused ("Refused: this connection is read-only."), the server's folder unchanged, and the toolbar says Read-Only Files. Still open: upload (a native file dialog), rename and delete (menus), and the presigned PUT (the bench's S3 cannot start: its port is taken).
+- **Notes:** in the app (2026-12-29): Delete and New Folder on a read-only S3 connection were refused and its server saw no write. Upload, rename, a presigned PUT and SFTP are covered by the tests only. Read for security and speed (2026-12-29): the guard sits where the write is sent. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** SFTP on a read-only SSH host: New Folder and New File were refused ("Refused: this connection is read-only."), the server's folder unchanged, and the toolbar says Read-Only Files. Still open: upload (a native file dialog), rename and delete (menus), and the presigned PUT (the bench's S3 cannot start: its port is taken). **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** SFTP on a read-only host: Delete and Rename from the row's menu and Upload Files from the toolbar were each refused ("Refused: this connection is read-only.") before any question or file dialog, and the server's folder was the same after. S3 on a read-only connection: Upload and Delete were refused the same way and the two objects were unchanged; in Presigned URL, PUT is disabled ("An upload address is a write, and writes are refused here") and a click leaves GET chosen. The S3 activity has no rename. The audit log holds the refused uploads and the S3 delete; an SFTP delete and rename are refused where the question would be asked, which writes no audit line. Seen beside it, not part of this item: on both S3 tabs the toolbar's Presigned URL and Delete took no hover and no click at the default window size, while the palette's commands for them worked.
 
 ### BUG-0205 · API: a typed password or token is saved in plain text
 
@@ -1153,16 +1186,16 @@ Change Request : CR-0125
 
 ### BUG-0206 · Database and Containers: a confirmed write does not ask the guard again
 
-- **State:** In-Progress · **Spec:** docs/06-security.md
+- **State:** Completed · **Spec:** docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. If the environment becomes protected while the question is on screen, Run Anyway, Import and the container, cluster and Compose verbs still go through.
 - [x] The refusal is asked again where the write starts
 - [x] Test: a protected environment set between the question and the answer refuses
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: both activities
+- [x] App: both activities
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the open question covers the title bar, so the environment cannot be switched by hand under it; the tests cover the refusal. Read for security and speed (2026-12-29): one check more for each write.
+- **Notes:** the open question covers the title bar, so the environment cannot be switched by hand under it; the tests cover the refusal. Read for security and speed (2026-12-29): one check more for each write. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** the palette switches the environment while a question is open. Database (SQLite, DEV): `DELETE FROM orders` asked "Run These Statements?"; with the question open the environment was switched to a protected PROD, and Run was refused ("Refused: PROD is a protected environment and this tab is read-only."), the table kept its three rows and the audit log holds the refusal. Containers (Docker in WSL, DEV): Remove on a throwaway container asked; after the switch to PROD the confirm button removed nothing, the container was still running and the audit log holds the refusal. Seen beside it, not part of this item: the Containers list shows nothing for that refusal, since its output block is drawn in the Compose and Swarm views only.
 
 ### BUG-0207 · API, Devtools and variables: a secret shown, kept or left behind
 
@@ -1177,11 +1210,11 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: each of the three
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): a failed request with a key in its address names the host only; a pasted JWT is in no file after the app was closed. The popup's clipboard was not tried. Read for security and speed (2026-12-29): nothing new for a frame but one flag.
+- **Notes:** in the app (2026-12-29): a failed request with a key in its address names the host only; a pasted JWT is in no file after the app was closed. The popup's clipboard was not tried. Read for security and speed (2026-12-29): nothing new for a frame but one flag. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** the popup's clipboard is still not tried: it needs a secret variable, so a vault, and a vault's password is typed by a person; the window helper does not type into a password field. The box stays open for the owner.
 
 ### BUG-0208 · Terminal and SSH: a host can write the clipboard, and a paste can run a command
 
-- **State:** In-Progress · **Spec:** docs/tools/terminal.md, docs/tools/ssh-sftp.md
+- **State:** Completed · **Spec:** docs/tools/terminal.md, docs/tools/ssh-sftp.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. OSC 52 is on although the spec says off, and text with the end-of-paste sequence in it leaves bracketed paste, so the shell runs what follows.
@@ -1189,13 +1222,13 @@ Change Request : CR-0125
 - [x] Escape characters are taken out of a bracketed paste
 - [x] Test: the clipboard sequence raises no event; a paste holds one end marker
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: both, in a local shell and over SSH
+- [x] App: both, in a local shell and over SSH
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): the clipboard sequence in a local shell wrote nothing. The paste and SSH are covered by the tests only. Read for security and speed (2026-12-29): the escape characters are taken out once, in the paste. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** over SSH the clipboard sequence wrote nothing (the clipboard's hash was the same before and after). Still open: the paste, which needs the owner's clipboard.
+- **Notes:** in the app (2026-12-29): the clipboard sequence in a local shell wrote nothing. The paste and SSH are covered by the tests only. Read for security and speed (2026-12-29): the escape characters are taken out once, in the paste. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** over SSH the clipboard sequence wrote nothing (the clipboard's hash was the same before and after). Still open: the paste, which needs the owner's clipboard. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** the paste, with the clipboard holding `echo SAFE`, ESC `[201~`, a line break and `touch /tmp/hs-paste-ran`: in a local shell (bash in WSL) and over SSH (bash 5.3 on a throwaway server) the text was held on the prompt's line with the escape character gone, nothing ran, and `/tmp/hs-paste-ran` was on neither machine.
 
 ### BUG-0209 · SFTP: a file that claims a huge size ends the app
 
-- **State:** In-Progress · **Spec:** docs/tools/ssh-sftp.md
+- **State:** Completed · **Spec:** docs/tools/ssh-sftp.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. The room for a download is reserved from the size the server gives; one that cannot be reserved ends the process, with the unsaved work of every tab. A download is also held whole in memory.
@@ -1203,9 +1236,9 @@ Change Request : CR-0125
 - [x] A download is written as it arrives
 - [x] Test: a claimed size of 100 TB is read to its real end
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a sparse file on the bench host; a large download
+- [x] App: a sparse file on the bench host; a large download
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App check is open: no bench host on this machine now. Read for security and speed (2026-12-29): a download holds one block at a time. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** **failed for a file opened for editing.** A double-click on a file that claims 1 TB did not end the app at once, but its download is read whole into memory (`download_bytes`): the app took over 17 GB in about a minute and was stopped by hand. Filed as BUG-0234. A plain download to a file was not tried. **2027-01-02:** the file that claims 1 TB was seen refused under BUG-0234. Still open: a large download to a file, which starts from a menu and a native save dialog the window helper cannot use.
+- **Notes:** the App check is open: no bench host on this machine now. Read for security and speed (2026-12-29): a download holds one block at a time. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** **failed for a file opened for editing.** A double-click on a file that claims 1 TB did not end the app at once, but its download is read whole into memory (`download_bytes`): the app took over 17 GB in about a minute and was stopped by hand. Filed as BUG-0234. A plain download to a file was not tried. **2027-01-02:** the file that claims 1 TB was seen refused under BUG-0234. Still open: a large download to a file, which starts from a menu and a native save dialog the window helper cannot use. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** Download… to a file, over SFTP: a sparse file of 2 GB came down whole (2,147,483,648 bytes) as a job with progress, the app's memory at about 355 MB before and after; a sparse file that claims 1 TB was written as it came to a `.part` file (over 9 GB at about 200 MB/s) with the memory flat at about 357 MB, and Cancel stopped it and removed the `.part` file.
 
 ### BUG-0210 · Service clients: an API key follows a redirect to another host
 

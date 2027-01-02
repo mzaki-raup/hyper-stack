@@ -100,6 +100,11 @@ offered or sent (`docker::guard`), so a Docker or Kubernetes host with no
 environment of its own is guarded under an active protected environment
 (BUG-0109).
 
+A write the guard refuses where it is sent - after its question, when the
+environment became protected meanwhile - says why in an error toast, in
+every view, and in the Output block of the Compose and Swarm views
+(BUG-0240).
+
 ## 7. Integration
 
 Logs → `tool-logs`; exec/attach → `hs-term`; YAML/compose/Dockerfile →

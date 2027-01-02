@@ -599,6 +599,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 - **Compose and the container list** share the verb-click risk (see Double layout passes under Shell and UI Layout).
 - **Output must be cleared** when the selected item changes.
+- **The Output block is not in every view.** `refused` put the guard's reason in `last_output`, which only the Compose and Swarm views draw, so a Remove refused after its question closed the question and said nothing in the container list. A reason the user must see is a toast; the tool queues it (`refusals`) and `ui` sends it, since the guard has no `ToolContext` (BUG-0240, 2027-01-02).
 
 - **A "not yet" toast outlives the phase it waited for.** The Containers sidebar's saved entries answered a click with "opening is a later phase" long after Compose (phase 5) and manifests (phase 6) shipped, because nothing listed the toast as a loose end. When a click is deferred, file the item that removes the deferral at the same time, or the dead click ships as a feature (BUG-0046, 2026-11-06).
 - **An SSH engine was never run anywhere.** `cli.rs` built SSH invocations with `remote_ssh` set and its doc said "the caller runs it through `hs_ssh::exec`", but no caller did: `run::output` refused them with `Error::Remote(<connection id>)`, so every SSH host failed with "this host is reached through 01M4…" and Test Connection refused up front. The runner is now installed by the binary (`hs_container::run::set_remote`, the SSH service's `Tunnels::exec`). A doc comment that says "the caller does X" is a claim to check with a grep, not a design (BUG-0070, 2026-11-20).
@@ -1171,6 +1172,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **Linux/Xvfb.** The app panics at start without `libxkbcommon-x11-0`. Install it, plus `libgl1-mesa-dri`, and it renders with llvmpipe. With no window manager, `xdotool` input is ignored until `xdotool windowfocus <id>`. `xdotool type` needs `--` before text starting with `-`.
 - **Xvfb modal dialogs** can leave the window without keyboard focus. Run `xdotool windowfocus <id>` again before typing.
 - **Overlay-only checks.** Test a toolbar hard-right layout in a narrow window (`hard_right` in toolbars).
+- **A dead part of the window may be another program's window (2027-01-02).** Driving the app by real input from the Claude desktop app, buttons at the right end of every toolbar took no hover and no click, and it was filed as a bug of the S3 toolbar (BUG-0239). The desktop app's own panel sat over that part of the screen, and its screenshots leave that panel out. Before filing: move the app's window and see whether the dead part moves with it, and ask Windows what is under the point (`WindowFromPoint`, then the process of its root window). egui's `style.debug.show_widget_hits` shows nothing at all under such a point, where a covered widget inside the app would still show what is over it.
 - **A context menu drawn over the tab strip cannot be clicked by the
   harness.** Right-clicking a tab opens the menu at the pointer, which
   on a 36 px strip puts its first item back inside the strip - and the

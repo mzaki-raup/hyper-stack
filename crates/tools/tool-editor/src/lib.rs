@@ -6121,6 +6121,21 @@ fn bottom_panel_max(ui: &egui::Ui) -> f32 {
 mod tests {
     use super::*;
 
+    /// BUG-0220: a tab that is not in front still takes what its debugged
+    /// program prints, so it is cut to the console's limit as it comes
+    /// (`debug::tests::the_console_keeps_no_more_than_its_limit`). Read
+    /// from the source: a session that prints needs a debug adapter.
+    #[test]
+    fn a_debugged_programs_output_is_taken_behind_another_tab() {
+        let code = include_str!("lib.rs");
+        let body = code
+            .split("    fn background(&mut self, cx: &mut ToolContext) {")
+            .nth(1)
+            .and_then(|b| b.split("\n    }\n").next())
+            .expect("the function");
+        assert!(body.contains("self.debug.poll(cx.services)"));
+    }
+
     /// BUG-0220: a rename's edits to a file that is not open are written,
     /// and one that cannot be is named.
     #[test]

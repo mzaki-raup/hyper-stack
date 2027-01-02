@@ -164,36 +164,36 @@ Change Request : CR-0125
 
 ### BUG-0231 · API Client: a deleted request leaves its secrets in the vault
 
-- **State:** In-Progress · **Spec:** docs/tools/api-client.md, docs/06-security.md
+- **State:** Completed · **Spec:** docs/tools/api-client.md, docs/06-security.md
 - **Source:** the security read of FEAT-0262, 2026-12-31
 - **Scope:** deleting a request, a folder or a collection removes its file and leaves the vault entries its auth saved. Nothing is shown and nothing leaks, but the vault keeps secrets nothing names. To confirm with a test first.
 - [x] Test: a request with a saved token is deleted; the vault no longer holds it once the Undo is gone
 - [x] The secrets no other request uses are deleted with the item, after the Undo window
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a request with bearer auth
+- [x] App: `--data-dir` on a scratch folder — a request with bearer auth
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** confirmed by reading first: nothing in the API Client deleted a vault entry but the cookie jar. `tool_api::undo` now keeps, with each held item, the collections folder and the vault it came from; when the Undo time is over its `secret:` references are deleted unless a collection on disk or another held item names them; a timer started by the delete does it on the blocking pool. **Tests:** a unit test (own secret gone, a copy's shared secret kept, kept while Undo is offered, a locked vault left alone and done after unlock, the folder searched for the values), and a UI test that deletes a collection from its real menu and confirmation, leaves the Undo and sees the token leave the vault after the real 15 s. **App box not ticked:** the delete is only in a right-click menu, which the window helper on this machine cannot open (GOTCHAS, Headless and GUI Testing); the UI test above runs the same tool, menu, confirmation, timer and vault code instead. **Security:** only references are held, never values; nothing is deleted that anything else names, in any collection of the workspace; a locked vault is not written and the work is kept for later; a failed delete is logged without the value. **Speed:** the collections are read and the vault written on the blocking pool, once per delete, 16 s later. **Left as it was:** leaving the app inside the Undo time, or with the vault locked, leaves the entries; clearing or changing an Auth field leaves its old entry. Both are in the spec.
+- **Notes:** confirmed by reading first: nothing in the API Client deleted a vault entry but the cookie jar. `tool_api::undo` now keeps, with each held item, the collections folder and the vault it came from; when the Undo time is over its `secret:` references are deleted unless a collection on disk or another held item names them; a timer started by the delete does it on the blocking pool. **Tests:** a unit test (own secret gone, a copy's shared secret kept, kept while Undo is offered, a locked vault left alone and done after unlock, the folder searched for the values), and a UI test that deletes a collection from its real menu and confirmation, leaves the Undo and sees the token leave the vault after the real 15 s. **App box not ticked:** the delete is only in a right-click menu, which the window helper on this machine cannot open (GOTCHAS, Headless and GUI Testing); the UI test above runs the same tool, menu, confirmation, timer and vault code instead. **Security:** only references are held, never values; nothing is deleted that anything else names, in any collection of the workspace; a locked vault is not written and the work is kept for later; a failed delete is logged without the value. **Speed:** the collections are read and the vault written on the blocking pool, once per delete, 16 s later. **Left as it was:** leaving the app inside the Undo time, or with the vault locked, leaves the entries; clearing or changing an Auth field leaves its old entry. Both are in the spec. **App, 2027-01-02, second pass (debug build of v0.202.5, scratch data folder; the owner typed the vault's password, the rest by the window helper):** a request with Bearer Token auth was saved ("Kept in the vault"; the collection file held only a `secret:` reference and `vault.hsv` grew from 159 to 248 bytes, beside one secret variable). Delete Request from its right-click menu, confirmed, with the Undo left alone: the vault was still 248 bytes 15 s after the delete and back at 159 bytes at 20 s; the variable's secret was left. The token's text was in no file of the data folder before or after. The right-click menu opens with the full-screen helper, which the note above could not use.
 
 ---
 
 ### BUG-0220 · Editor: rename, long lines and debugger output
 
-- **State:** In-Progress · **Spec:** docs/tools/editor.md
+- **State:** Completed · **Spec:** docs/tools/editor.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium to low. A rename writes the files that are not open on the UI thread; the longest line is counted again after each edit; a debugged program's output is kept without limit while another tab is in front.
 - [x] Each of the three
-- [ ] Test: one for each
+- [x] Test: one for each
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a rename over 50 files; typing in a file of 150,000 lines; a chatty program behind another tab
+- [x] App: a rename over 50 files; typing in a file of 150,000 lines; a chatty program behind another tab
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): a rename written to 50 files with no wait over 27 ms; typing in 150,000 lines with none over 19 ms. No debug adapter is on this machine, so the chatty program is open in the App check, and has no unit test: a session cannot be made without an adapter. Read for security: a rename writes the same files as before, from another thread.
+- **Notes:** in the app (2026-12-29): a rename written to 50 files with no wait over 27 ms; typing in 150,000 lines with none over 19 ms. No debug adapter is on this machine, so the chatty program is open in the App check, and has no unit test: a session cannot be made without an adapter. Read for security: a rename writes the same files as before, from another thread. **Tests, 2027-01-02:** the rename and the long line had theirs; the output has two now: the console keeps its newest 5,000 lines however many are pushed, and the tab's `background` takes the debugger's output (read from the source, since a printing session still needs an adapter). **App, 2027-01-02 (debug build of v0.202.5, scratch data folder; debugpy 1.8.23 installed for Python 3.12 with the owner's leave):** a Python program printing about 40,000 lines a second was debugged and the Editor's dashboard tab put in front of it for 95 s: the app's working set stayed between 391 and 396 MB at ten samples; back on the tab the console was at line 3,233,738 and still following, and the program ended at 3,922,000 lines with its exit line. The gate ran again with the two tests.
 
 ---
 
 ### BUG-0207 · API, Devtools and variables: a secret shown, kept or left behind
 
-- **State:** In-Progress · **Spec:** docs/06-security.md, docs/tools/api-client.md, docs/tools/devtools.md
+- **State:** Completed · **Spec:** docs/06-security.md, docs/tools/api-client.md, docs/tools/devtools.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. A failed request shows the whole address with an API key in it; a pasted JWT is saved in `layout.json`; a secret copied from the variable popup stays on the clipboard.
@@ -202,9 +202,9 @@ Change Request : CR-0125
 - [x] The popup clears the clipboard as Settings does
 - [x] Test: one for each, with a grep of the data folder for the JWT
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: each of the three
+- [x] App: each of the three
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): a failed request with a key in its address names the host only; a pasted JWT is in no file after the app was closed. The popup's clipboard was not tried. Read for security and speed (2026-12-29): nothing new for a frame but one flag. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** the popup's clipboard is still not tried: it needs a secret variable, so a vault, and a vault's password is typed by a person; the window helper does not type into a password field. The box stays open for the owner.
+- **Notes:** in the app (2026-12-29): a failed request with a key in its address names the host only; a pasted JWT is in no file after the app was closed. The popup's clipboard was not tried. Read for security and speed (2026-12-29): nothing new for a frame but one flag. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** the popup's clipboard is still not tried: it needs a secret variable, so a vault, and a vault's password is typed by a person; the window helper does not type into a password field. The box stays open for the owner. **App, 2027-01-02, second pass (debug build of v0.202.5, scratch data folder; the owner typed the vault's password, the rest by the window helper):** a secret variable of an environment, used in a request's address. The popup behind the field's eye button showed it masked; its Copy put the value on the clipboard, where it was read at 3, 13 and 24 s and was gone at 32 s (Settings: 30 s). Sending the request to a closed port ended in "No complete answer came within 60 seconds.", with no address in it, and neither the variable's value nor a bearer token was in any file or log of the data folder. The JWT was not pasted again; its check of 2026-12-29 stands.
 
 ---
 

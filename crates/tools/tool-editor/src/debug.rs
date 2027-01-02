@@ -1862,6 +1862,23 @@ mod bug52_tests {
         d
     }
 
+    /// BUG-0220: the console keeps its newest lines and no more than its
+    /// limit, however much a program prints.
+    #[test]
+    fn the_console_keeps_no_more_than_its_limit() {
+        let mut d = with_session(State::Running);
+        for n in 0..CONSOLE_CAP + 1000 {
+            d.push(Line::Out(format!("line {n}")));
+        }
+        assert_eq!(d.console.len(), CONSOLE_CAP);
+        let text = |i: usize| match &d.console[i].0 {
+            Line::Out(t) => t.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(text(0), "line 1000", "the oldest lines went");
+        assert_eq!(text(CONSOLE_CAP - 1), format!("line {}", CONSOLE_CAP + 999));
+    }
+
     /// The console's evaluate field works only while the program is
     /// paused: not before a session, not while running, not once ended.
     #[test]

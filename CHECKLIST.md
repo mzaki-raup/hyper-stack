@@ -851,7 +851,6 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Editor: tree-sitter highlighting for thirteen languages (FEAT-0216) | In-Progress | Built and checked on Windows; the other languages keep `syntect`. Not compiled on Linux or macOS |
 | Editor: folding (FEAT-0217) | Completed | Ctrl+click beside a fold tried by the owner, 2026-12-29 |
 | Editor: the minimap (FEAT-0218) | Completed | Checked 2026-12-27; dragging in it tried by the owner, 2026-12-29 |
 | Editor: snippets with tab stops (FEAT-0219) | Completed | 2026-12-27 |
@@ -904,7 +903,6 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | S3 and SSH: Read-Only on a connection does nothing (BUG-0204) | Completed | checked in the app, 2027-01-02 |
 | API: a typed password or token is saved in plain text (BUG-0205) | Completed | |
 | Database and Containers: a confirmed write does not ask the guard again (BUG-0206) | Completed | checked in the app, 2027-01-02 |
-| API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | In-Progress | |
 | Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | Completed | checked in the app, 2027-01-02 |
 | SFTP: a file that claims a huge size ends the app (BUG-0209) | Completed | checked in the app, 2027-01-02; a file opened for editing was BUG-0234 |
 | Service clients: an API key follows a redirect to another host (BUG-0210) | Completed | |
@@ -924,7 +922,6 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Browser: the window may redraw without pause in the background (BUG-0217) | Completed | |
 | NoSQL: results are copied and formatted on every frame (BUG-0218) | Completed | |
 | Git and shared tree: every line and file is drawn (BUG-0219) | Completed | |
-| Editor: rename, long lines and debugger output (BUG-0220) | In-Progress | |
 
 ### v0.32.0 — Shell: compare environments (`batch/v0.32.0`)
 
@@ -1009,7 +1006,6 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | Shell: import connections from DBeaver (FEAT-0264) | Completed | a made-up file of six connections imported in the app; no password is read |
-| API Client: a deleted request leaves its secrets in the vault (BUG-0231) | In-Progress | fixed with tests; the delete is only in a right-click menu, so it was run as a UI test; the App box waits for a check by hand |
 
 ### v0.41.0 — The two items left Pending
 
@@ -1036,3 +1032,12 @@ tabs, and the Linux and macOS delivery rows (on hold).
 |---|---|---|
 | S3: the toolbar's Presigned URL and Delete take no click (BUG-0239) | Completed | closed by the owner as not a defect of the app: another program's window lay over the buttons |
 | Containers: a write refused after its question says nothing (BUG-0240) | Completed | a toast in every view; seen on Docker in WSL, 2027-01-02 |
+
+### v0.41.3 — The four items left In-Progress
+
+| Item | State | Notes |
+|---|---|---|
+| API Client: a deleted request leaves its secrets in the vault (BUG-0231) | In-Progress | fixed with tests; the delete is only in a right-click menu, so it was run as a UI test; the App box waits for a check by hand |
+| Editor: rename, long lines and debugger output (BUG-0220) | In-Progress | |
+| API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | In-Progress | |
+| Editor: tree-sitter highlighting for thirteen languages (FEAT-0216) | In-Progress | Built and checked on Windows; the other languages keep `syntect`. Not compiled on Linux or macOS |

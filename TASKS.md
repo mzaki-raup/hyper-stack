@@ -158,6 +158,73 @@ Change Request : CR-0125
 
 ---
 
+## v0.41.3 — In-Progress
+
+> Filed 2027-01-02: the four items still In-Progress, moved here from v0.40.0, v0.31.2, v0.31.1 and v0.27.0 so that those batches are not left open by them (the owner, 2027-01-02). Each keeps its boxes and its notes as they were.
+
+### BUG-0231 · API Client: a deleted request leaves its secrets in the vault
+
+- **State:** In-Progress · **Spec:** docs/tools/api-client.md, docs/06-security.md
+- **Source:** the security read of FEAT-0262, 2026-12-31
+- **Scope:** deleting a request, a folder or a collection removes its file and leaves the vault entries its auth saved. Nothing is shown and nothing leaks, but the vault keeps secrets nothing names. To confirm with a test first.
+- [x] Test: a request with a saved token is deleted; the vault no longer holds it once the Undo is gone
+- [x] The secrets no other request uses are deleted with the item, after the Undo window
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a request with bearer auth
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** confirmed by reading first: nothing in the API Client deleted a vault entry but the cookie jar. `tool_api::undo` now keeps, with each held item, the collections folder and the vault it came from; when the Undo time is over its `secret:` references are deleted unless a collection on disk or another held item names them; a timer started by the delete does it on the blocking pool. **Tests:** a unit test (own secret gone, a copy's shared secret kept, kept while Undo is offered, a locked vault left alone and done after unlock, the folder searched for the values), and a UI test that deletes a collection from its real menu and confirmation, leaves the Undo and sees the token leave the vault after the real 15 s. **App box not ticked:** the delete is only in a right-click menu, which the window helper on this machine cannot open (GOTCHAS, Headless and GUI Testing); the UI test above runs the same tool, menu, confirmation, timer and vault code instead. **Security:** only references are held, never values; nothing is deleted that anything else names, in any collection of the workspace; a locked vault is not written and the work is kept for later; a failed delete is logged without the value. **Speed:** the collections are read and the vault written on the blocking pool, once per delete, 16 s later. **Left as it was:** leaving the app inside the Undo time, or with the vault locked, leaves the entries; clearing or changing an Auth field leaves its old entry. Both are in the spec.
+
+---
+
+### BUG-0220 · Editor: rename, long lines and debugger output
+
+- **State:** In-Progress · **Spec:** docs/tools/editor.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium to low. A rename writes the files that are not open on the UI thread; the longest line is counted again after each edit; a debugged program's output is kept without limit while another tab is in front.
+- [x] Each of the three
+- [ ] Test: one for each
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a rename over 50 files; typing in a file of 150,000 lines; a chatty program behind another tab
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a rename written to 50 files with no wait over 27 ms; typing in 150,000 lines with none over 19 ms. No debug adapter is on this machine, so the chatty program is open in the App check, and has no unit test: a session cannot be made without an adapter. Read for security: a rename writes the same files as before, from another thread.
+
+---
+
+### BUG-0207 · API, Devtools and variables: a secret shown, kept or left behind
+
+- **State:** In-Progress · **Spec:** docs/06-security.md, docs/tools/api-client.md, docs/tools/devtools.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. A failed request shows the whole address with an API key in it; a pasted JWT is saved in `layout.json`; a secret copied from the variable popup stays on the clipboard.
+- [x] The error is redacted
+- [x] The JWT is not saved
+- [x] The popup clears the clipboard as Settings does
+- [x] Test: one for each, with a grep of the data folder for the JWT
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: each of the three
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a failed request with a key in its address names the host only; a pasted JWT is in no file after the app was closed. The popup's clipboard was not tried. Read for security and speed (2026-12-29): nothing new for a frame but one flag. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** the popup's clipboard is still not tried: it needs a secret variable, so a vault, and a vault's password is typed by a person; the window helper does not type into a password field. The box stays open for the owner.
+
+---
+
+### FEAT-0216 · Editor: tree-sitter highlighting
+
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.4 · docs/08-decisions.md (ADR-005, and a new ADR)
+- **Branch:** batch/v0.27.0
+- **Source:** the owner, 2026-12-26: "tree-sitter (D1) … bring a new crate family. Carry on."
+- **Scope:** the highlighter becomes a trait (the spec has said so since ADR-005; the code has one concrete `LineHighlighter`). Tree-sitter highlights Rust, Java, JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and Bash; every other language keeps `syntect`. The tree is re-parsed incrementally on an edit and never on the UI thread for a large file; a line over 4,000 characters keeps today's limit.
+- [x] Spec first, and the ADR: the crates and each grammar's licence against `deny.toml`, what the exe grows by, the trait, the fallback, how captures map to the theme's colours
+- [ ] `cargo deny check` with the grammars in; the build static on MSVC, and compiling on Linux and macOS — `deny` and the static MSVC build, 2026-12-27; Linux and macOS not compiled (Notes)
+- [x] The trait in `hs-editor`, `syntect` behind it unchanged; the tree-sitter highlighter with its queries, edits applied to the tree
+- [x] Test: each of the thirteen grammars colours a keyword, a string and a comment; an edit in the middle of a file re-colours only what changed; a 50,000-line file stays within the frame budget; a language without a grammar still highlights through `syntect`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — a file of each language looked at in a light and a dark theme, typing in a large file — 2026-12-27: all thirteen in both themes; a comment opened and closed in a 36,000-line Rust file
+- [x] Docs: spec · ADR · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the second box stays open: this machine has no Linux or macOS toolchain, and those releases are on hold (owner, 2026-12-26). The grammars are C, built by `cc`. SQL is the largest of them, 13.5 MB as a library of the 20 MB the exe grew by. After an unclosed `/*` the rest of the file has no colours until it is closed.
+
+---
+
 ## v0.41.2 — Done 2027-01-02
 
 > Filed 2027-01-02: two things seen beside the app checks of v0.31.1.
@@ -330,7 +397,7 @@ Change Request : CR-0125
 
 ---
 
-## v0.40.0 — In-Progress
+## v0.40.0 — Done 2027-01-02
 
 > **Shipped in:** app v0.202.0, 2026-12-31
 
@@ -349,17 +416,6 @@ Change Request : CR-0125
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** `tool_db::dbeaver` parses the file; the shell (which may use a tool crate) picks it, reads it on the pool and saves the profiles, as for the SSH import. **App (debug build, empty scratch folder):** the guide's Import From DBeaver card opened the file dialog; a made-up file of six connections (PostgreSQL, MariaDB, SQLite, SQL Server, ClickHouse, MongoDB) gave the confirmation "Connections to save as database connections: 5 … not imported: 1"; Import saved five files, read back (engine, host, port 5433, database, user, folder `Dev`, an empty password) and listed in Database with their engines' marks; the same file again said every connection is already saved, and a JSON file with no connections said it is not a DBeaver file. The guide was looked at with its seven cards at the default size. Not checked in the app: a narrow window, and a real DBeaver's own file: DBeaver is not installed here, so the sample was written by hand in the shape DBeaver is known to write, and a connection DBeaver saved with only a URL and no host is counted as not imported. **Security:** the file is read only when picked, off the UI thread, 4 MiB and 2000 connections at most; only name, folder, provider, driver, host, port, database, url (to tell the engine) and user are read; a `password` in the file is ignored (a test has one) and DBeaver's credentials file is never opened; values go into a TOML profile through `DbFields::write_into`, never into a path or a command, and the file name is the name's slug as for every connection. **Speed:** one parse on the pool; nothing in a draw function but one more card. DBeaver's folders are saved in the profile; the Database sidebar does not group by folder today, which is not new.
 
-### BUG-0231 · API Client: a deleted request leaves its secrets in the vault
-
-- **State:** In-Progress · **Spec:** docs/tools/api-client.md, docs/06-security.md
-- **Source:** the security read of FEAT-0262, 2026-12-31
-- **Scope:** deleting a request, a folder or a collection removes its file and leaves the vault entries its auth saved. Nothing is shown and nothing leaks, but the vault keeps secrets nothing names. To confirm with a test first.
-- [x] Test: a request with a saved token is deleted; the vault no longer holds it once the Undo is gone
-- [x] The secrets no other request uses are deleted with the item, after the Undo window
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a request with bearer auth
-- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** confirmed by reading first: nothing in the API Client deleted a vault entry but the cookie jar. `tool_api::undo` now keeps, with each held item, the collections folder and the vault it came from; when the Undo time is over its `secret:` references are deleted unless a collection on disk or another held item names them; a timer started by the delete does it on the blocking pool. **Tests:** a unit test (own secret gone, a copy's shared secret kept, kept while Undo is offered, a locked vault left alone and done after unlock, the folder searched for the values), and a UI test that deletes a collection from its real menu and confirmation, leaves the Undo and sees the token leave the vault after the real 15 s. **App box not ticked:** the delete is only in a right-click menu, which the window helper on this machine cannot open (GOTCHAS, Headless and GUI Testing); the UI test above runs the same tool, menu, confirmation, timer and vault code instead. **Security:** only references are held, never values; nothing is deleted that anything else names, in any collection of the workspace; a locked vault is not written and the work is kept for later; a failed delete is logged without the value. **Speed:** the collections are read and the vault written on the blocking pool, once per delete, 16 s later. **Left as it was:** leaving the app inside the Undo time, or with the vault locked, leaves the entries; clearing or changing an Auth field leaves its old entry. Both are in the spec.
 
 ---
 
@@ -969,7 +1025,7 @@ Change Request : CR-0125
 
 ---
 
-## v0.31.2 — In-Progress
+## v0.31.2 — Done 2027-01-02
 
 > Speed: what the review of the existing code found. Filed 2026-12-29, before Compare Environments. Each was checked against the code when it was filed.
 
@@ -1067,22 +1123,10 @@ Change Request : CR-0125
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** in the app (2026-12-29): a lock file with 80,000 lines of diff and 4,000 untracked files: no wait over 25 ms. Read for security: drawing only.
 
-### BUG-0220 · Editor: rename, long lines and debugger output
-
-- **State:** In-Progress · **Spec:** docs/tools/editor.md
-- **Branch:** batch/v0.31.2
-- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
-- **Scope:** Medium to low. A rename writes the files that are not open on the UI thread; the longest line is counted again after each edit; a debugged program's output is kept without limit while another tab is in front.
-- [x] Each of the three
-- [ ] Test: one for each
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a rename over 50 files; typing in a file of 150,000 lines; a chatty program behind another tab
-- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): a rename written to 50 files with no wait over 27 ms; typing in 150,000 lines with none over 19 ms. No debug adapter is on this machine, so the chatty program is open in the App check, and has no unit test: a session cannot be made without an adapter. Read for security: a rename writes the same files as before, from another thread.
 
 ---
 
-## v0.31.1 — In-Progress
+## v0.31.1 — Done 2027-01-02
 
 > Security: what the review of the existing code found. Filed 2026-12-29, before Compare Environments. Each was checked against the code when it was filed.
 
@@ -1198,20 +1242,6 @@ Change Request : CR-0125
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** the open question covers the title bar, so the environment cannot be switched by hand under it; the tests cover the refusal. Read for security and speed (2026-12-29): one check more for each write. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** the palette switches the environment while a question is open. Database (SQLite, DEV): `DELETE FROM orders` asked "Run These Statements?"; with the question open the environment was switched to a protected PROD, and Run was refused ("Refused: PROD is a protected environment and this tab is read-only."), the table kept its three rows and the audit log holds the refusal. Containers (Docker in WSL, DEV): Remove on a throwaway container asked; after the switch to PROD the confirm button removed nothing, the container was still running and the audit log holds the refusal. Seen beside it, not part of this item: the Containers list shows nothing for that refusal, since its output block is drawn in the Compose and Swarm views only.
 
-### BUG-0207 · API, Devtools and variables: a secret shown, kept or left behind
-
-- **State:** In-Progress · **Spec:** docs/06-security.md, docs/tools/api-client.md, docs/tools/devtools.md
-- **Branch:** batch/v0.31.1
-- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
-- **Scope:** Medium. A failed request shows the whole address with an API key in it; a pasted JWT is saved in `layout.json`; a secret copied from the variable popup stays on the clipboard.
-- [x] The error is redacted
-- [x] The JWT is not saved
-- [x] The popup clears the clipboard as Settings does
-- [x] Test: one for each, with a grep of the data folder for the JWT
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: each of the three
-- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): a failed request with a key in its address names the host only; a pasted JWT is in no file after the app was closed. The popup's clipboard was not tried. Read for security and speed (2026-12-29): nothing new for a frame but one flag. **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** the popup's clipboard is still not tried: it needs a secret variable, so a vault, and a vault's password is typed by a person; the window helper does not type into a password field. The box stays open for the owner.
 
 ### BUG-0208 · Terminal and SSH: a host can write the clipboard, and a paste can run a command
 
@@ -1552,26 +1582,12 @@ Change Request : CR-0125
 
 ---
 
-## v0.27.0 — In-Progress
+## v0.27.0 — Done 2027-01-02
 
-> **Shipped in:** app v0.189.0, 2026-12-28 (CI run 947 on the branch, release run 948 on `main`). Open: the box of FEAT-0216 that needs a Linux and a macOS build
+> **Shipped in:** app v0.189.0, 2026-12-28 (CI run 947 on the branch, release run 948 on `main`). FEAT-0216, with its open box that needs a Linux and a macOS build, moved to v0.41.3
 
 > The owner, 2026-12-26: "Editor: tree-sitter, minimap, snippets, formatter, three-way merge". Third of the six batches filed that day. Languages, the owner's answer: "Rust, Java, JavaScript/TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML/CSS and Bash." VS Code extensions are deferred ("remain what hyperstack have now, for now").
 
-### FEAT-0216 · Editor: tree-sitter highlighting
-
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.4 · docs/08-decisions.md (ADR-005, and a new ADR)
-- **Branch:** batch/v0.27.0
-- **Source:** the owner, 2026-12-26: "tree-sitter (D1) … bring a new crate family. Carry on."
-- **Scope:** the highlighter becomes a trait (the spec has said so since ADR-005; the code has one concrete `LineHighlighter`). Tree-sitter highlights Rust, Java, JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and Bash; every other language keeps `syntect`. The tree is re-parsed incrementally on an edit and never on the UI thread for a large file; a line over 4,000 characters keeps today's limit.
-- [x] Spec first, and the ADR: the crates and each grammar's licence against `deny.toml`, what the exe grows by, the trait, the fallback, how captures map to the theme's colours
-- [ ] `cargo deny check` with the grammars in; the build static on MSVC, and compiling on Linux and macOS — `deny` and the static MSVC build, 2026-12-27; Linux and macOS not compiled (Notes)
-- [x] The trait in `hs-editor`, `syntect` behind it unchanged; the tree-sitter highlighter with its queries, edits applied to the tree
-- [x] Test: each of the thirteen grammars colours a keyword, a string and a comment; an edit in the middle of a file re-colours only what changed; a 50,000-line file stays within the frame budget; a language without a grammar still highlights through `syntect`
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
-- [x] App: `--data-dir` on a scratch folder — a file of each language looked at in a light and a dark theme, typing in a large file — 2026-12-27: all thirteen in both themes; a comment opened and closed in a 36,000-line Rust file
-- [x] Docs: spec · ADR · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the second box stays open: this machine has no Linux or macOS toolchain, and those releases are on hold (owner, 2026-12-26). The grammars are C, built by `cc`. SQL is the largest of them, 13.5 MB as a library of the 20 MB the exe grew by. After an unclosed `/*` the rest of the file has no colours until it is closed.
 
 ### FEAT-0217 · Editor: folding
 
@@ -6151,7 +6167,6 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · --self-test · cargo deny — passed 2026-11-08 (1430 tests)
 - [x] App: `--data-dir ./tmp-data` — start a debug session in `debug-demo`, stop at a breakpoint; the paused line shows above the panel and the panel drags smaller — paused on line 16, panel 200 px and unchanged after 20 s; dragged to 264 px and 118 px, each held; the Variables carets draw (README editor-debug.png / editor-debug-stack.png retaken)
 - [x] Docs: CHANGELOG · GOTCHAS (the BUG-0037 entry extended)
-
 
 
 ### BUG-0052 · Editor: the debug panel keeps the old call stack after Stop

@@ -159,6 +159,10 @@ pub struct ContainersTool {
     /// one: `up` and `deploy` say what they did, and throwing that away
     /// would leave the user guessing whether anything happened.
     last_output: Option<String>,
+    /// Refusals the guard gave since the last frame, each to be a toast:
+    /// the Output block is drawn in the Compose and Swarm views only
+    /// (BUG-0240).
+    refusals: Vec<String>,
     /// The table's own filter and sort.
     table: hs_ui::table::TableState,
     /// A destructive verb waiting to be confirmed: what, to which id,
@@ -456,6 +460,7 @@ impl ContainersTool {
             confirm_compose: None,
             confirm_config_delete: None,
             last_output: None,
+            refusals: Vec::new(),
             table: hs_ui::table::TableState::default(),
             confirm: None,
             scan: None,
@@ -2469,7 +2474,8 @@ impl ContainersTool {
     }
 
     /// Refuse a write to `target` while the host is read-only, with the
-    /// reason in the Output block; `true` when it was refused. Asked where
+    /// reason in the Output block and as a toast, which every view shows
+    /// (BUG-0240); `true` when it was refused. Asked where
     /// the write starts: the environment can become protected while a
     /// question is on screen (BUG-0206).
     fn refused(
@@ -2485,6 +2491,7 @@ impl ContainersTool {
         let why = docker::refusal_text(s, &refusal);
         s.audit_scope("containers", &profile.id)
             .refused(verb, target, "", &why);
+        self.refusals.push(why.clone());
         self.last_output = Some(why);
         true
     }
@@ -4110,6 +4117,9 @@ impl Tool for ContainersTool {
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         self.host_pane(&mut content, cx);
         self.assistant_column(ui, panel, cx);
+        for why in self.refusals.drain(..) {
+            cx.toast(hs_core::tool::ToastLevel::Error, why);
+        }
     }
 }
 
@@ -4130,6 +4140,22 @@ mod tests {
                 .expect("the function");
             assert!(body.contains("self.refused("), "{name}");
         }
+    }
+
+    /// BUG-0240: a refusal is queued as a toast, and the pane sends what
+    /// is queued, so the list says it as the Compose view's Output does.
+    #[test]
+    fn a_refused_write_is_a_toast_in_every_view() {
+        let code = include_str!("lib.rs");
+        let body = |name: &str| {
+            code.split(&format!("    fn {name}"))
+                .nth(1)
+                .and_then(|b| b.split("\n    }\n").next())
+                .expect("the function")
+        };
+        assert!(body("refused(").contains("self.refusals.push("));
+        let ui = body("ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext)");
+        assert!(ui.contains("self.refusals.drain(..)") && ui.contains("ToastLevel::Error"));
     }
 
     /// Every Compose verb button leads with a glyph, and a verb that

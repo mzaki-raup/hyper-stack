@@ -158,7 +158,7 @@ Change Request : CR-0125
 
 ---
 
-## v0.41.2 — Planned
+## v0.41.2 — In-Progress
 
 > Filed 2027-01-02: two things seen beside the app checks of v0.31.1.
 
@@ -173,21 +173,22 @@ Change Request : CR-0125
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — both buttons on an S3 connection, and the same toolbar corner in another activity
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** seen by real mouse input in the debug build of v0.202.4: Edit lights up under the pointer, Presigned URL and Delete do not. The cause was not looked for; the hard-right corner is a guess from where the buttons sit. Whether other activities' toolbars do the same was not tried.
+- **Notes:** seen by real mouse input in the debug build of v0.202.4: Edit lights up under the pointer, Presigned URL and Delete do not. The cause was not looked for; the hard-right corner is a guess from where the buttons sit. Whether other activities' toolbars do the same was not tried. **Not a defect of the app (2027-01-02).** The AI Assistant button was dead too, and in Containers as well; with the app's window moved, the dead part stayed where it was on the screen. Windows names the window under it (`WindowFromPoint`): the Claude desktop app's own panel (a window of 536 x 728 px at the right of the screen, which the window helper's screenshots leave out) lay over that part of the app's window and took the pointer. With the app's window moved clear of it, the toolbar's Presigned URL opened its dialog, Delete asked, and AI Assistant opened its column, by the same real clicks. No code was changed; a test written to click both buttons passed before any change and was taken out again. The boxes stay open and the State waits for the owner's word to close it. GOTCHAS has the trap.
 
 ---
 
 ### BUG-0240 · Containers: a write refused after its question says nothing
 
-- **State:** Pending · **Spec:** docs/tools/containers.md, docs/06-security.md
+- **State:** Completed · **Spec:** docs/tools/containers.md, docs/06-security.md
+- **Branch:** batch/v0.41.2
 - **Source:** BUG-0206's app check, 2027-01-02
 - **Scope:** Small. When the guard refuses a confirmed write in the Containers list (Remove, after the environment became protected under the open question), the question closes and the screen shows nothing: the reason goes to `last_output`, which is drawn in the Compose and Swarm views only. The write is refused and the audit log has it; the user is not told.
-- [ ] A refusal is a toast where the action was started, in every view
-- [ ] Test: a write refused after its question leaves an error toast
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Remove on a container, the environment switched to a protected one under the question
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** Database says "Refused: … is a protected environment …" for the same case; Containers should read the same.
+- [x] A refusal is a toast where the action was started, in every view
+- [x] Test: a write refused after its question leaves an error toast
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Remove on a container, the environment switched to a protected one under the question
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Database says "Refused: … is a protected environment …" for the same case; Containers should read the same. `refused` queues the reason and the pane sends what is queued as error toasts; the Output block keeps it too. The test reads the source, as BUG-0206's does: the tool cannot be built in its own crate's tests and a refusal after the question needs a listed container. It was written with the fix, not before it. README: nothing to change. Read for security and speed (2027-01-02): the toast is the guard's own sentence, which names the environment and no secret; a vector that is empty on every frame but the one after a refusal. **App, 2027-01-02 (debug build of v0.202.4 with the fix, scratch data folder, Docker in WSL):** Remove on a throwaway container asked; with the question open the environment was switched to a protected PROD; the question's Remove showed the toast "PROD is a protected environment, which is read-only by default. Change that in Settings → Containers." in the Containers list, the container was still running and the audit log holds the refusal.
 
 ---
 
@@ -1166,7 +1167,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [x] App: upload, delete, rename and a presigned PUT on a read-only S3 and SFTP
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): Delete and New Folder on a read-only S3 connection were refused and its server saw no write. Upload, rename, a presigned PUT and SFTP are covered by the tests only. Read for security and speed (2026-12-29): the guard sits where the write is sent. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** SFTP on a read-only SSH host: New Folder and New File were refused ("Refused: this connection is read-only."), the server's folder unchanged, and the toolbar says Read-Only Files. Still open: upload (a native file dialog), rename and delete (menus), and the presigned PUT (the bench's S3 cannot start: its port is taken). **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** SFTP on a read-only host: Delete and Rename from the row's menu and Upload Files from the toolbar were each refused ("Refused: this connection is read-only.") before any question or file dialog, and the server's folder was the same after. S3 on a read-only connection: Upload and Delete were refused the same way and the two objects were unchanged; in Presigned URL, PUT is disabled ("An upload address is a write, and writes are refused here") and a click leaves GET chosen. The S3 activity has no rename. The audit log holds the refused uploads and the S3 delete; an SFTP delete and rename are refused where the question would be asked, which writes no audit line. Seen beside it, not part of this item: on both S3 tabs the toolbar's Presigned URL and Delete took no hover and no click at the default window size, while the palette's commands for them worked.
+- **Notes:** in the app (2026-12-29): Delete and New Folder on a read-only S3 connection were refused and its server saw no write. Upload, rename, a presigned PUT and SFTP are covered by the tests only. Read for security and speed (2026-12-29): the guard sits where the write is sent. **App, 2027-01-01 (debug build of v0.202.2, scratch data folder):** SFTP on a read-only SSH host: New Folder and New File were refused ("Refused: this connection is read-only."), the server's folder unchanged, and the toolbar says Read-Only Files. Still open: upload (a native file dialog), rename and delete (menus), and the presigned PUT (the bench's S3 cannot start: its port is taken). **App, 2027-01-02 (debug build of v0.202.4, scratch data folder; throwaway SSH and MinIO servers on the bench host):** SFTP on a read-only host: Delete and Rename from the row's menu and Upload Files from the toolbar were each refused ("Refused: this connection is read-only.") before any question or file dialog, and the server's folder was the same after. S3 on a read-only connection: Upload and Delete were refused the same way and the two objects were unchanged; in Presigned URL, PUT is disabled ("An upload address is a write, and writes are refused here") and a click leaves GET chosen. The S3 activity has no rename. The audit log holds the refused uploads and the S3 delete; an SFTP delete and rename are refused where the question would be asked, which writes no audit line. Seen beside it, not part of this item: on both S3 tabs the toolbar's Presigned URL and Delete took no hover and no click at the default window size, while the palette's commands for them worked (later the same day: that was the Claude desktop app's panel over that part of the screen, not the app; see BUG-0239).
 
 ### BUG-0205 · API: a typed password or token is saved in plain text
 

@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- **Containers:** a write the guard refuses after its question was asked (the environment became protected meanwhile) now says so in a toast, in every view; the container list used to say nothing (BUG-0240).
 
 ## 0.202.4 — 2027-01-01
 

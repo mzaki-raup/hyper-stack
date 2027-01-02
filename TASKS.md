@@ -158,6 +158,39 @@ Change Request : CR-0125
 
 ---
 
+## v0.41.2 — Planned
+
+> Filed 2027-01-02: two things seen beside the app checks of v0.31.1.
+
+### BUG-0239 · S3: the toolbar's Presigned URL and Delete take no click
+
+- **State:** Pending · **Spec:** docs/tools/s3.md
+- **Source:** BUG-0204's app check, 2027-01-02
+- **Scope:** Medium. With an object selected, on a writable and on a read-only S3 connection, the toolbar's Presigned URL and Delete buttons are drawn enabled but take no hover and no click at the default window size (about 1310 px wide, the preview column open, the toolbar on two rows). Upload, Download, New Folder and Edit beside them work, and so do the palette's S3: Presigned URL and S3: Delete.
+- [ ] Find what takes the pointer over the two buttons (they are the last before the AI Assistant's hard-right corner)
+- [ ] Both buttons take hover and click at the default size and at a narrow window
+- [ ] Test: a click on each button opens its dialog, with the toolbar on one row and on two
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — both buttons on an S3 connection, and the same toolbar corner in another activity
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** seen by real mouse input in the debug build of v0.202.4: Edit lights up under the pointer, Presigned URL and Delete do not. The cause was not looked for; the hard-right corner is a guess from where the buttons sit. Whether other activities' toolbars do the same was not tried.
+
+---
+
+### BUG-0240 · Containers: a write refused after its question says nothing
+
+- **State:** Pending · **Spec:** docs/tools/containers.md, docs/06-security.md
+- **Source:** BUG-0206's app check, 2027-01-02
+- **Scope:** Small. When the guard refuses a confirmed write in the Containers list (Remove, after the environment became protected under the open question), the question closes and the screen shows nothing: the reason goes to `last_output`, which is drawn in the Compose and Swarm views only. The write is refused and the audit log has it; the user is not told.
+- [ ] A refusal is a toast where the action was started, in every view
+- [ ] Test: a write refused after its question leaves an error toast
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Remove on a container, the environment switched to a protected one under the question
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Database says "Refused: … is a protected environment …" for the same case; Containers should read the same.
+
+---
+
 ## v0.41.1 — Done 2027-01-01
 
 > Filed 2026-12-31: the release run for BUG-0232 failed on this test, so that fix has not shipped yet.

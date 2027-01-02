@@ -1029,3 +1029,10 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | SFTP: a huge file opened for editing takes all the memory (BUG-0234) | Completed | 50 MB, the owner's choice; checked on the bench's SSH host, 2027-01-01 |
 | Database: a statement that is only an executable comment does nothing, and says nothing (BUG-0235) | Completed | Seen on the bench's MySQL 8.4.13, read-only and writable, 2027-01-01 |
 | Compare dialogs open at full height before anything is chosen (BUG-0236) | Completed | Email on a stand-in for Mailpit, NoSQL on the bench's MongoDB, 2027-01-01 |
+
+### v0.41.2 — Seen beside the app checks of v0.31.1
+
+| Item | State | Notes |
+|---|---|---|
+| S3: the toolbar's Presigned URL and Delete take no click (BUG-0239) | Pending | |
+| Containers: a write refused after its question says nothing (BUG-0240) | Pending | |

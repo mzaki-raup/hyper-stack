@@ -1034,5 +1034,5 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| S3: the toolbar's Presigned URL and Delete take no click (BUG-0239) | Pending | not a defect of the app: another program's window lay over the buttons; waits for the owner to close it |
+| S3: the toolbar's Presigned URL and Delete take no click (BUG-0239) | Completed | closed by the owner as not a defect of the app: another program's window lay over the buttons |
 | Containers: a write refused after its question says nothing (BUG-0240) | Completed | a toast in every view; seen on Docker in WSL, 2027-01-02 |

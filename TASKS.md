@@ -158,13 +158,13 @@ Change Request : CR-0125
 
 ---
 
-## v0.41.2 — In-Progress
+## v0.41.2 — Done 2027-01-02
 
 > Filed 2027-01-02: two things seen beside the app checks of v0.31.1.
 
 ### BUG-0239 · S3: the toolbar's Presigned URL and Delete take no click
 
-- **State:** Pending · **Spec:** docs/tools/s3.md
+- **State:** Completed · **Spec:** docs/tools/s3.md
 - **Source:** BUG-0204's app check, 2027-01-02
 - **Scope:** Medium. With an object selected, on a writable and on a read-only S3 connection, the toolbar's Presigned URL and Delete buttons are drawn enabled but take no hover and no click at the default window size (about 1310 px wide, the preview column open, the toolbar on two rows). Upload, Download, New Folder and Edit beside them work, and so do the palette's S3: Presigned URL and S3: Delete.
 - [ ] Find what takes the pointer over the two buttons (they are the last before the AI Assistant's hard-right corner)
@@ -173,7 +173,7 @@ Change Request : CR-0125
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — both buttons on an S3 connection, and the same toolbar corner in another activity
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** seen by real mouse input in the debug build of v0.202.4: Edit lights up under the pointer, Presigned URL and Delete do not. The cause was not looked for; the hard-right corner is a guess from where the buttons sit. Whether other activities' toolbars do the same was not tried. **Not a defect of the app (2027-01-02).** The AI Assistant button was dead too, and in Containers as well; with the app's window moved, the dead part stayed where it was on the screen. Windows names the window under it (`WindowFromPoint`): the Claude desktop app's own panel (a window of 536 x 728 px at the right of the screen, which the window helper's screenshots leave out) lay over that part of the app's window and took the pointer. With the app's window moved clear of it, the toolbar's Presigned URL opened its dialog, Delete asked, and AI Assistant opened its column, by the same real clicks. No code was changed; a test written to click both buttons passed before any change and was taken out again. The boxes stay open and the State waits for the owner's word to close it. GOTCHAS has the trap.
+- **Notes:** seen by real mouse input in the debug build of v0.202.4: Edit lights up under the pointer, Presigned URL and Delete do not. The cause was not looked for; the hard-right corner is a guess from where the buttons sit. Whether other activities' toolbars do the same was not tried. **Not a defect of the app (2027-01-02).** The AI Assistant button was dead too, and in Containers as well; with the app's window moved, the dead part stayed where it was on the screen. Windows names the window under it (`WindowFromPoint`): the Claude desktop app's own panel (a window of 536 x 728 px at the right of the screen, which the window helper's screenshots leave out) lay over that part of the app's window and took the pointer. With the app's window moved clear of it, the toolbar's Presigned URL opened its dialog, Delete asked, and AI Assistant opened its column, by the same real clicks. No code was changed; a test written to click both buttons passed before any change and was taken out again. The owner closed it as not a defect, 2027-01-02; the boxes stay open, since nothing was there to fix or check. GOTCHAS has the trap.
 
 ---
 
